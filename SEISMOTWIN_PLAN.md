@@ -110,7 +110,8 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
       *(ShakingRule: MMI-like I = C1·M − C2·ln(R) − C3, clamped [0,12]; tick-0 main shock; intensity stored on WorldState)*
 
 ### 5. Building damage + citizen injuries (tick stage)
-- [ ] Fragility curves per type (concrete/steel/brick/wood × age); seeded damage state
+- [x] Fragility curves per type (concrete/steel/brick/wood × age); seeded damage state
+      *(DamageRule: HAZUS-style per-type intensity thresholds shifted by age → logistic exceedance → 5-state distribution, RNG-sampled; DamageState on WorldState; DAMAGE events)*
 - [ ] Injuries generated from damage × building population; emits `DAMAGE`, `INJURY` events
 - [ ] Tests for known (intensity, type) → expected distribution
 
@@ -169,6 +170,12 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-09_ — Task 5: fragility-based building damage. `DamageState` enum +
+  `SimEventType.DAMAGE`. `DamageRule` (after ShakingRule) at tick 0: per-type median
+  intensity thresholds (WOOD/BRICK fragile, STEEL/CONCRETE resilient) shifted down by age →
+  logistic exceedance curves → 5-state distribution (sums to 1), sampled with the seeded
+  RNG; `DamageState` stored on `WorldState` (damageStateOf) + one DAMAGE event/building.
+  2 tests (RNG determinism + monotonic vulnerability on the distribution) pass. Pure.
 - _2026-07-09_ — Task 4: ground motion as first TickRule. `SimulationInput` gains
   epicenter/magnitude/depthKm; `SimEventType.SHAKING` added. `ShakingRule` (engine.rule) —
   instantaneous tick-0 main shock: haversine epicentral dist → hypocentral R → MMI-like

@@ -4,10 +4,12 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalDouble;
 
 import com.dhiamliki.seismotwin.sim.world.Building;
 import com.dhiamliki.seismotwin.sim.world.Coord;
+import com.dhiamliki.seismotwin.sim.world.DamageState;
 import com.dhiamliki.seismotwin.sim.world.World;
 
 /**
@@ -28,6 +30,9 @@ public final class WorldState {
 
     /** Per-building shaking intensity, written by the ground-motion rule at tick 0. */
     private final Map<String, Double> intensities = new HashMap<>();
+
+    /** Per-building damage state, written by the damage rule at tick 0. */
+    private final Map<String, DamageState> damageStates = new HashMap<>();
 
     public WorldState(World world, Coord epicenter, double magnitude, double depthKm) {
         this.world = world;
@@ -73,5 +78,18 @@ public final class WorldState {
 
     public Map<String, Double> intensities() {
         return Collections.unmodifiableMap(intensities);
+    }
+
+    public void setDamageState(String buildingId, DamageState damageState) {
+        damageStates.put(buildingId, damageState);
+    }
+
+    /** Damage state for a building, if the damage rule has run. */
+    public Optional<DamageState> damageStateOf(String buildingId) {
+        return Optional.ofNullable(damageStates.get(buildingId));
+    }
+
+    public Map<String, DamageState> damageStates() {
+        return Collections.unmodifiableMap(damageStates);
     }
 }
