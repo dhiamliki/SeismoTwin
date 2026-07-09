@@ -1,0 +1,169 @@
+# SeismoTwin — Master Build Plan & Progress Checklist
+
+> **Purpose:** single source of truth for what we're building and what's done.
+> **Owner of updates:** whoever completes a task ticks its box. Claude Code should
+> update this file as part of finishing a task.
+> **Legend:** `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked/needs decision
+
+---
+
+## North Star (the full vision — do NOT build this first)
+
+A digital-twin platform: build a virtual **world**, simulate earthquakes, watch
+cascading failure play out on a scrubbable timeline, and optimize response. The
+*soul* is the **cascade + replay**:
+`quake → building collapse → citizens injured → road blocked → ambulance rerouted → hospital overload → worse outcomes`,
+replayable frame by frame.
+
+Think **simulation platform, not CRUD app**: World → Simulation → Events → Consequences.
+
+**Goals:** (1) portfolio piece — one polished journey that says "whoa" in 90s;
+(2) potential startup — build one deep slice, then a real user's wedge.
+
+---
+
+## Architecture & Conventions  *(copy this section into repo-root `CLAUDE.md`)*
+
+- **Modular monolith, not microservices.** One Spring Boot app, packages by domain.
+  Split services out later *only* when a real bottleneck proves the boundary.
+- **`sim-core` is a pure, framework-free module.** Plain Java. It knows only domain
+  objects — `Building`, `Road`, `Hospital`, `Vehicle`, `Citizen`, `World`. **Zero
+  Spring/JPA/HTTP imports.** The Spring `app` module depends on `sim-core` and wires
+  it to controllers/DB at the edges. The engine never sees a Controller.
+- **Tick-based engine.** The engine advances the world in discrete ticks
+  (e.g. 1 simulated minute). Each tick runs the pipeline:
+  `ground motion → building damage → road/bridge damage → citizen injuries →
+  rescue routing → hospital capacity → statistics → next tick`.
+  (Utilities + fire spread are *additional tick stages* added in Phase 2.)
+- **In-memory World State.** The engine loads the world into memory once and mutates
+  it each tick — never queries the DB mid-tick. Java heap only for now.
+- **Deterministic + event-sourced.** `run(input, seed) -> ordered List<SimEvent>`.
+  Same input+seed = identical run. One seeded RNG threaded through the engine;
+  never `Math.random()`/`new Random()` ad hoc. Each tick's rules *emit events*; that
+  ordered stream **is** the replay log.
+- **Persistence:** Postgres stores `scenario input + seed + event log`. Optionally
+  periodic **World-State snapshots (checkpoints)** for fast seeking in long runs.
+  A scenario IS `(input, seed, eventLog)` — that's the whole Scenario Manager.
+- **Frontend computes nothing.** It replays the event log. Scrubber = "apply all
+  events with `t <= cursor`."
+- **Model-based physics, not real physics.** Distance attenuation for shaking +
+  fragility curves (FEMA HAZUS-style) for damage. No finite-element wave solving.
+- **Spatial data in PostGIS.** Roads = graph (nodes + weighted edges); routing =
+  A*/Dijkstra over the graph.
+- **Stack:** Spring Boot (Java 21) · React + Vite · MapLibre GL · PostgreSQL+PostGIS ·
+  Docker Compose. REST under `/api`; DTOs separate from entities; Flyway migrations.
+
+### Deferred on purpose (do NOT add early — same "don't scale prematurely" rule)
+- **No message broker (RabbitMQ/Kafka)** until there are multiple processes/services.
+  In-process events = an in-memory bus/list; it also *guarantees* ordering & determinism.
+- **No Redis** until the sim must outlive a single process or span machines.
+- **No per-citizen agent modeling** in M1 — citizens are aggregate counts per building.
+- **No auth/RBAC** until there are real users (Phase 3).
+
+---
+
+## Phase 0 — Foundation (thin)
+
+- [x] Repo layout: `Backend-SeismoTwin/` + `Frontend-SeismoTwin/`; root `.gitignore`; README stub
+- [x] `CLAUDE.md` at root (paste Architecture & Conventions above)
+- [x] `docker-compose.yml`: Postgres + PostGIS
+- [x] `backend/` = **two-module Maven build**:
+      - `sim-core` (plain Java, no Spring) — empty domain packages
+      - `app` (Spring Boot 3.x, depends on sim-core) — Web, Data JPA, PG driver, Flyway, Validation
+- [x] Flyway wired; V1 no-op migration
+- [x] React + Vite skeleton; MapLibre renders a blank map; dev proxy `/api` → :8080
+- [x] End-to-end "hello": frontend hits `GET /api/health` → 200
+- [x] Commit this plan as `SEISMOTWIN_PLAN.md`
+
+## Phase 1 — M1: One city, one quake, one cascade (the demo)
+
+### 1. World data model + seed
+- [ ] `sim-core` domain: `World`, `Building`(+population), `RoadNode`, `RoadEdge`,
+      `Hospital`, `Bridge`, `Vehicle`, `Citizen` (aggregate counts)
+- [ ] JPA entities + Flyway schema (PostGIS geometry, spatial indexes) in `app`
+- [ ] Seed one hand-built town: ~30 buildings (with population), 2 hospitals, road graph, 1 bridge
+- [ ] `GET /api/city` returns the world as GeoJSON
+
+### 2. Map rendering
+- [ ] Frontend draws buildings/roads/hospitals/bridge on MapLibre
+- [ ] Click object → panel shows attributes (incl. population)
+
+### 3. Simulation core (the spine — build before quake logic)
+- [ ] `SimEvent {t, type, payload}`; typed event kinds
+- [ ] Tick harness in `sim-core`: `run(input, seed) -> List<SimEvent>`, in-memory World, seeded RNG
+- [ ] `GET /api/scenario/{id}/events` returns the ordered log
+- [ ] Test: same input+seed → identical log
+
+### 4. Ground motion (tick stage)
+- [ ] Input: epicenter, magnitude, depth
+- [ ] Attenuation → intensity per object by distance; emits `SHAKING` events
+
+### 5. Building damage + citizen injuries (tick stage)
+- [ ] Fragility curves per type (concrete/steel/brick/wood × age); seeded damage state
+- [ ] Injuries generated from damage × building population; emits `DAMAGE`, `INJURY` events
+- [ ] Tests for known (intensity, type) → expected distribution
+
+### 6. Road/bridge cascade (tick stage)
+- [ ] Collapsed building blocks adjacent edge → `ROAD_BLOCKED`
+- [ ] Bridge over threshold → `BRIDGE_FAILED`
+
+### 7. Rescue routing (tick stage)
+- [ ] A*/Dijkstra over road graph, respecting blocked edges
+- [ ] Dispatch ambulances to injured citizens → `DISPATCH`/`ARRIVAL`; reroute on new blocks
+- [ ] Delay worsens outcome → `OUTCOME` events
+
+### 8. Hospital capacity (tick stage)
+- [ ] Beds/ICU capacity fills as citizens arrive
+- [ ] Overflow → transfer to next-nearest → `TRANSFER`/`OVERFLOW`
+
+### 9. Statistics (tick stage) + timeline scrubber (frontend)
+- [ ] Per-tick stats event (casualties, blocked roads, hospital load)
+- [ ] Frontend: load log; play/pause/speed; scrub bar applies events `t <= cursor`
+- [ ] Map visibly reacts over time: colors change, roads redden, vehicles move, hospitals fill
+
+### 10. Demo polish
+- [ ] 2–3 preset scenarios (small/medium/large quake)
+- [ ] Styling pass so the "whoa" reads instantly
+- [ ] README GIF / walkthrough
+
+## Phase 2 — Deepen into a believable product
+
+- [ ] Scenario editor: magnitude, epicenter, + modifiers (night → occupancy, rain → speed/fire)
+- [ ] Scenario save / replay / **compare / export** (falls out of event sourcing)
+- [ ] New tick stages: **utility failures** (power/water) with interdependency; **fire spread**
+- [ ] Richer citizens: age groups, mobility, evacuation status
+- [ ] Analytics dashboard: casualties, response time, survival rate, hospital capacity
+- [ ] Aftershocks; richer HAZUS fragility set
+- [ ] Import a real small city from OpenStreetMap (buildings + road graph)
+
+## Phase 3 — Broaden toward the vision (only if pursuing startup)
+
+- [ ] Auth + Users + Organizations + RBAC  *(now — once there are real users)*
+- [ ] Scale: many worlds/buildings; async runs; introduce broker/Redis IF a bottleneck proves it
+- [ ] Per-citizen agent simulation (evacuation pathfinding)
+
+## Phase 4 — AI layer (last — needs a good simulator to be useful)
+
+- [ ] NL assistant over scenario data ("which district is worst?") — genuine LLM
+- [ ] Resource-allocation optimizer (OR/optimization over the world state)
+- [ ] Casualty-prediction model (needs real/synthetic training data)
+- [ ] Monte Carlo: thousands of seeded runs → uncertainty bands
+
+## Phase 5 — Stretch (someday / maybe)
+
+- [ ] 3D terrain · tsunami/flood after-quake · plugin system for new disasters
+- [ ] Mobile companion app · live/simulated IoT sensors
+
+---
+
+## Working log (append newest at top)
+
+- _2026-07-09_ — Phase 0 done: two-module Maven build (`sim-core` pure Java + Spring Boot
+  `app`), Flyway V1 no-op, docker-compose PostGIS, Vite+React+MapLibre with `/api` proxy.
+  Verified end-to-end: `docker compose up` → app boots → Flyway migrates → `/api/health`
+  returns `{"status":"ok"}` through the dev proxy. (Note: build uses JDK 25 targeting
+  release 21; host had a native Postgres on :5432, so verification used a temporary
+  alt port — committed compose stays on 5432 per spec.)
+- _(date)_ — Revised architecture: pure `sim-core` module, tick loop, in-memory World
+  State + checkpoints, citizens first-class, broker/Redis deferred. Next: Phase 0.
+- _(date)_ — Plan created.
