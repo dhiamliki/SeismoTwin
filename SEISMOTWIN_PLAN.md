@@ -122,8 +122,10 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
       *(logistic failure prob in local intensity proxy, RNG-sampled; blocked edges tracked on WorldState for Task 7)*
 
 ### 7. Rescue routing (tick stage)
-- [ ] A*/Dijkstra over road graph, respecting blocked edges
-- [ ] Dispatch ambulances to injured citizens → `DISPATCH`/`ARRIVAL`; reroute on new blocks
+- [x] A*/Dijkstra over road graph, respecting blocked edges
+      *(RouteGraph excludes blocked edges; Dijkstra, weight = lengthMeters/500 m·min⁻¹; nearest-node snapping)*
+- [x] Dispatch ambulances to injured citizens → `DISPATCH`/`ARRIVAL`; reroute on new blocks
+      *(DispatchRule: MAJOR/COLLAPSED buildings → nearest hospital by travel time; DISPATCH@0, ARRIVAL@etaTick, UNREACHABLE if cut; arrivals on WorldState for Task 8)*
 - [ ] Delay worsens outcome → `OUTCOME` events
 
 ### 8. Hospital capacity (tick stage)
@@ -172,6 +174,13 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-09_ — Task 7: routing + ambulance dispatch. `sim.engine.routing` (`RouteGraph`
+  excluding blocked edges, Dijkstra, weight=length/500 m·min⁻¹, nearest-node snapping).
+  `SimEventType.DISPATCH/ARRIVAL/UNREACHABLE`; `AmbulanceArrival` + WorldState seam
+  (`arrivals()` for Task 8). `DispatchRule` (after CascadeRule, spans ticks): MAJOR/COLLAPSED
+  buildings → nearest hospital by travel time on the damaged graph, DISPATCH@0 / ARRIVAL@etaTick
+  / UNREACHABLE if severed. Verified DISPATCH@0 + ARRIVAL@eta; blocked edges never traversed.
+  2 tests (determinism + routing-avoids-blocks) pass; 11 total. Pure (0 Spring/JPA/JTS).
 - _2026-07-09_ — Task 6: structural cascade. `SimEventType.ROAD_BLOCKED`/`BRIDGE_FAILED`;
   `WorldState` tracks blocked-edge ids (`isEdgeBlocked`). `CascadeRule` (after DamageRule,
   tick 0): (1) COLLAPSED buildings block road edges within ~30 m (point-to-segment dist,

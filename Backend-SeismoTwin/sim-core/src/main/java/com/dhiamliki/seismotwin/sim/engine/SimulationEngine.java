@@ -7,6 +7,7 @@ import java.util.Random;
 
 import com.dhiamliki.seismotwin.sim.engine.rule.CascadeRule;
 import com.dhiamliki.seismotwin.sim.engine.rule.DamageRule;
+import com.dhiamliki.seismotwin.sim.engine.rule.DispatchRule;
 import com.dhiamliki.seismotwin.sim.engine.rule.ShakingRule;
 import com.dhiamliki.seismotwin.sim.event.SimEvent;
 import com.dhiamliki.seismotwin.sim.event.SimEventType;
@@ -25,7 +26,7 @@ public final class SimulationEngine {
 
     /** Engine with the standard tick pipeline in fixed order (ground motion first). */
     public SimulationEngine() {
-        this(List.of(new ShakingRule(), new DamageRule(), new CascadeRule()));
+        this(List.of(new ShakingRule(), new DamageRule(), new CascadeRule(), new DispatchRule()));
     }
 
     /** Engine running {@code rules} in the given fixed order every tick. */

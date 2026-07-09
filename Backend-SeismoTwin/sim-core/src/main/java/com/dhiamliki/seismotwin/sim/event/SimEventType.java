@@ -10,6 +10,9 @@ public enum SimEventType {
     DAMAGE,
     ROAD_BLOCKED,
     BRIDGE_FAILED,
+    DISPATCH,
+    ARRIVAL,
+    UNREACHABLE,
     TICK_COMPLETED,
     SIMULATION_ENDED
 }

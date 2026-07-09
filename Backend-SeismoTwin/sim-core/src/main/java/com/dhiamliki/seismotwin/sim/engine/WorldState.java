@@ -1,8 +1,11 @@
 package com.dhiamliki.seismotwin.sim.engine;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -38,6 +41,11 @@ public final class WorldState {
 
     /** Ids of road edges that are impassable (collapse debris or bridge failure). */
     private final Set<String> blockedEdges = new HashSet<>();
+
+    /** Ambulances en route, keyed by arrival tick; realised as ARRIVAL events on that tick. */
+    private final List<AmbulanceArrival> pendingArrivals = new ArrayList<>();
+    /** Ambulances that have arrived (the seam Task 8 reads for hospital capacity). */
+    private final List<AmbulanceArrival> arrivals = new ArrayList<>();
 
     public WorldState(World world, Coord epicenter, double magnitude, double depthKm) {
         this.world = world;
@@ -108,5 +116,34 @@ public final class WorldState {
 
     public Set<String> blockedEdges() {
         return Collections.unmodifiableSet(blockedEdges);
+    }
+
+    public void scheduleArrival(AmbulanceArrival arrival) {
+        pendingArrivals.add(arrival);
+    }
+
+    /**
+     * Remove and return the ambulances due to arrive at {@code tick}, recording them as
+     * completed arrivals. Returned in ascending {@code buildingId} order for deterministic
+     * event emission.
+     */
+    public List<AmbulanceArrival> collectArrivalsDue(long tick) {
+        List<AmbulanceArrival> due = new ArrayList<>();
+        Iterator<AmbulanceArrival> it = pendingArrivals.iterator();
+        while (it.hasNext()) {
+            AmbulanceArrival a = it.next();
+            if (a.etaTick() == tick) {
+                due.add(a);
+                it.remove();
+            }
+        }
+        due.sort(Comparator.comparing(AmbulanceArrival::buildingId));
+        arrivals.addAll(due);
+        return due;
+    }
+
+    /** Completed ambulance arrivals so far — the seam for Task 8 (hospital capacity). */
+    public List<AmbulanceArrival> arrivals() {
+        return Collections.unmodifiableList(arrivals);
     }
 }
