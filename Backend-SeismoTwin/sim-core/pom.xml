@@ -15,5 +15,12 @@
     <name>sim-core</name>
     <description>Pure Java simulation domain and engine. Zero Spring/JPA/HTTP.</description>
 
-    <!-- Intentionally NO dependencies. Keep this module framework-free. -->
+    <!-- No runtime dependencies. Keep this module framework-free (no Spring/JPA/JTS). -->
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
 </project>

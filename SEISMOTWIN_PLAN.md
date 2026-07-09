@@ -82,7 +82,8 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
       `Hospital`, `Bridge`, `Vehicle`, `Citizen` (aggregate counts)
       *(done: Coord, BuildingType, Building, RoadNode, RoadEdge, Hospital, World — bridge as edge flag; Vehicle/Citizen later)*
 - [ ] JPA entities + Flyway schema (PostGIS geometry, spatial indexes) in `app`
-- [ ] Seed one hand-built town: ~30 buildings (with population), 2 hospitals, road graph, 1 bridge
+- [x] Seed one hand-built town: ~30 buildings (with population), 2 hospitals, road graph, 1 bridge
+      *(TownGenerator.generate(seed, center) — deterministic, connectivity enforced in code)*
 - [ ] `GET /api/city` returns the world as GeoJSON
 
 ### 2. Map rendering
@@ -159,6 +160,9 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-09_ — Task 1b: `TownGenerator.generate(seed, center)` — Monastir, ~30 buildings,
+  connected road graph (spanning tree + extra edges, haversine lengths, ≥1 bridge),
+  2 hospitals. One seeded `Random`; connectivity enforced in code. Determinism test passes.
 - _2026-07-09_ — Task 1a: `sim-core` `world` domain records — `Coord`, `BuildingType`,
   `Building`, `RoadNode`, `RoadEdge`, `Hospital`, `World`. Pure Java, no Spring/JPA/JTS.
   `./mvnw -pl sim-core compile` → 0 errors.
