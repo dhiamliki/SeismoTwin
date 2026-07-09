@@ -81,7 +81,8 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 - [~] `sim-core` domain: `World`, `Building`(+population), `RoadNode`, `RoadEdge`,
       `Hospital`, `Bridge`, `Vehicle`, `Citizen` (aggregate counts)
       *(done: Coord, BuildingType, Building, RoadNode, RoadEdge, Hospital, World — bridge as edge flag; Vehicle/Citizen later)*
-- [ ] JPA entities + Flyway schema (PostGIS geometry, spatial indexes) in `app`
+- [x] JPA entities + Flyway schema (PostGIS geometry, spatial indexes) in `app`
+      *(City/Building/RoadNode/RoadEdge/Hospital entities w/ JTS geometry; V2 migration, GIST indexes, FKs)*
 - [x] Seed one hand-built town: ~30 buildings (with population), 2 hospitals, road graph, 1 bridge
       *(TownGenerator.generate(seed, center) — deterministic, connectivity enforced in code)*
 - [ ] `GET /api/city` returns the world as GeoJSON
@@ -160,6 +161,10 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-09_ — Task 1c: persistence in `app` — JPA entities (`City` owns
+  `Building`/`RoadNode`/`RoadEdge`/`Hospital`) with JTS geometry (Point/LineString, SRID 4326)
+  via hibernate-spatial + jts-core. Flyway V2 creates tables, GIST spatial indexes, FKs.
+  `./mvnw -pl app compile` → 0 errors. sim-core untouched.
 - _2026-07-09_ — Task 1b: `TownGenerator.generate(seed, center)` — Monastir, ~30 buildings,
   connected road graph (spanning tree + extra edges, haversine lengths, ≥1 bridge),
   2 hospitals. One seeded `Random`; connectivity enforced in code. Determinism test passes.
