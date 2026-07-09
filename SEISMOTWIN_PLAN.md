@@ -78,8 +78,9 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 ## Phase 1 — M1: One city, one quake, one cascade (the demo)
 
 ### 1. World data model + seed
-- [ ] `sim-core` domain: `World`, `Building`(+population), `RoadNode`, `RoadEdge`,
+- [~] `sim-core` domain: `World`, `Building`(+population), `RoadNode`, `RoadEdge`,
       `Hospital`, `Bridge`, `Vehicle`, `Citizen` (aggregate counts)
+      *(done: Coord, BuildingType, Building, RoadNode, RoadEdge, Hospital, World — bridge as edge flag; Vehicle/Citizen later)*
 - [ ] JPA entities + Flyway schema (PostGIS geometry, spatial indexes) in `app`
 - [ ] Seed one hand-built town: ~30 buildings (with population), 2 hospitals, road graph, 1 bridge
 - [ ] `GET /api/city` returns the world as GeoJSON
@@ -158,6 +159,9 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-09_ — Task 1a: `sim-core` `world` domain records — `Coord`, `BuildingType`,
+  `Building`, `RoadNode`, `RoadEdge`, `Hospital`, `World`. Pure Java, no Spring/JPA/JTS.
+  `./mvnw -pl sim-core compile` → 0 errors.
 - _2026-07-09_ — Phase 0 done: two-module Maven build (`sim-core` pure Java + Spring Boot
   `app`), Flyway V1 no-op, docker-compose PostGIS, Vite+React+MapLibre with `/api` proxy.
   Verified end-to-end: `docker compose up` → app boots → Flyway migrates → `/api/health`
