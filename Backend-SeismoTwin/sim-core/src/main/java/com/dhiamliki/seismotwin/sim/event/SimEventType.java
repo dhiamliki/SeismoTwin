@@ -8,6 +8,8 @@ public enum SimEventType {
     SIMULATION_STARTED,
     SHAKING,
     DAMAGE,
+    ROAD_BLOCKED,
+    BRIDGE_FAILED,
     TICK_COMPLETED,
     SIMULATION_ENDED
 }

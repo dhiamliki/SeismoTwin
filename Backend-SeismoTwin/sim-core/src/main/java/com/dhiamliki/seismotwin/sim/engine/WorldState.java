@@ -2,10 +2,12 @@ package com.dhiamliki.seismotwin.sim.engine;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.Set;
 
 import com.dhiamliki.seismotwin.sim.world.Building;
 import com.dhiamliki.seismotwin.sim.world.Coord;
@@ -33,6 +35,9 @@ public final class WorldState {
 
     /** Per-building damage state, written by the damage rule at tick 0. */
     private final Map<String, DamageState> damageStates = new HashMap<>();
+
+    /** Ids of road edges that are impassable (collapse debris or bridge failure). */
+    private final Set<String> blockedEdges = new HashSet<>();
 
     public WorldState(World world, Coord epicenter, double magnitude, double depthKm) {
         this.world = world;
@@ -91,5 +96,17 @@ public final class WorldState {
 
     public Map<String, DamageState> damageStates() {
         return Collections.unmodifiableMap(damageStates);
+    }
+
+    public void blockEdge(String edgeId) {
+        blockedEdges.add(edgeId);
+    }
+
+    public boolean isEdgeBlocked(String edgeId) {
+        return blockedEdges.contains(edgeId);
+    }
+
+    public Set<String> blockedEdges() {
+        return Collections.unmodifiableSet(blockedEdges);
     }
 }

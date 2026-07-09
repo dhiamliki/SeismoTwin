@@ -116,8 +116,10 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 - [ ] Tests for known (intensity, type) → expected distribution
 
 ### 6. Road/bridge cascade (tick stage)
-- [ ] Collapsed building blocks adjacent edge → `ROAD_BLOCKED`
-- [ ] Bridge over threshold → `BRIDGE_FAILED`
+- [x] Collapsed building blocks adjacent edge → `ROAD_BLOCKED`
+      *(CascadeRule: COLLAPSED building blocks edges within ~30 m; each edge once; deterministic cause)*
+- [x] Bridge over threshold → `BRIDGE_FAILED`
+      *(logistic failure prob in local intensity proxy, RNG-sampled; blocked edges tracked on WorldState for Task 7)*
 
 ### 7. Rescue routing (tick stage)
 - [ ] A*/Dijkstra over road graph, respecting blocked edges
@@ -170,6 +172,12 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-09_ — Task 6: structural cascade. `SimEventType.ROAD_BLOCKED`/`BRIDGE_FAILED`;
+  `WorldState` tracks blocked-edge ids (`isEdgeBlocked`). `CascadeRule` (after DamageRule,
+  tick 0): (1) COLLAPSED buildings block road edges within ~30 m (point-to-segment dist,
+  each edge once) → ROAD_BLOCKED; (2) bridges fail via logistic prob in a local-intensity
+  proxy, RNG-sampled → BRIDGE_FAILED. Events emitted in edgeId order. 2 tests (determinism +
+  cascade sanity w/ isEdgeBlocked consistency) pass; 9 total. Pure (0 Spring/JPA/JTS).
 - _2026-07-09_ — Task 5: fragility-based building damage. `DamageState` enum +
   `SimEventType.DAMAGE`. `DamageRule` (after ShakingRule) at tick 0: per-type median
   intensity thresholds (WOOD/BRICK fragile, STEEL/CONCRETE resilient) shifted down by age →
