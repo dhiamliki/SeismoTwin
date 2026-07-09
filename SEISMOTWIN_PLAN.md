@@ -89,8 +89,10 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
       *(three FeatureCollections: buildings/roads/hospitals; DTOs, not raw entities)*
 
 ### 2. Map rendering
-- [ ] Frontend draws buildings/roads/hospitals/bridge on MapLibre
-- [ ] Click object → panel shows attributes (incl. population)
+- [x] Frontend draws buildings/roads/hospitals/bridge on MapLibre
+      *(3 sources/layers over Monastir; buildings colored by type + legend; bridge distinct color+width; hospitals distinct)*
+- [x] Click object → panel shows attributes (incl. population)
+      *(popups: buildings show type/yearBuilt/floors/population; hospitals show beds/icuBeds)*
 
 ### 3. Simulation core (the spine — build before quake logic)
 - [ ] `SimEvent {t, type, payload}`; typed event kinds
@@ -162,6 +164,11 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-09_ — Task 2: MapLibre city render (frontend). On load fetches `/api/city`,
+  adds roads/buildings/hospitals sources+layers over Monastir (z13, fitBounds). Bridges
+  distinct color+width; buildings colored by type with a legend; hospitals visually
+  distinct; click building/hospital → properties popup. Verified: frontend builds clean,
+  `/api/city` via dev proxy returns 30 buildings (4 types), 17 roads (1 bridge), 2 hospitals.
 - _2026-07-09_ — Task 1d: idempotent `TownSeeder` (CommandLineRunner) maps generated World
   → JPA entities on first boot (seed=42, Monastir); skips if a city exists. `GET /api/city`
   returns three GeoJSON FeatureCollections (buildings/roads/hospitals) via DTOs. Verified
