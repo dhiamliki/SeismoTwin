@@ -2,7 +2,7 @@ spring:
   application:
     name: seismotwin
   datasource:
-    url: jdbc:postgresql://localhost:5432/seismotwin
+    url: jdbc:postgresql://localhost:5433/seismotwin
     username: seismotwin
     password: seismotwin
   jpa:
