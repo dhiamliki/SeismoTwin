@@ -1,0 +1,91 @@
+package com.dhiamliki.seismotwin.seed;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.GeometryFactory;
+import org.locationtech.jts.geom.LineString;
+import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.PrecisionModel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.dhiamliki.seismotwin.persistence.BuildingEntity;
+import com.dhiamliki.seismotwin.persistence.CityEntity;
+import com.dhiamliki.seismotwin.persistence.CityRepository;
+import com.dhiamliki.seismotwin.persistence.HospitalEntity;
+import com.dhiamliki.seismotwin.persistence.RoadEdgeEntity;
+import com.dhiamliki.seismotwin.persistence.RoadNodeEntity;
+import com.dhiamliki.seismotwin.sim.world.Building;
+import com.dhiamliki.seismotwin.sim.world.Coord;
+import com.dhiamliki.seismotwin.sim.world.Hospital;
+import com.dhiamliki.seismotwin.sim.world.RoadEdge;
+import com.dhiamliki.seismotwin.sim.world.RoadNode;
+import com.dhiamliki.seismotwin.sim.world.TownGenerator;
+import com.dhiamliki.seismotwin.sim.world.World;
+
+/** Seeds one deterministic town on first boot. Idempotent: does nothing if a city exists. */
+@Component
+public class TownSeeder implements CommandLineRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(TownSeeder.class);
+    private static final long FIXED_SEED = 42L;
+    private static final Coord MONASTIR = new Coord(35.7643, 10.8113);
+
+    private final CityRepository cities;
+    private final GeometryFactory gf = new GeometryFactory(new PrecisionModel(), 4326);
+
+    public TownSeeder(CityRepository cities) {
+        this.cities = cities;
+    }
+
+    @Override
+    @Transactional
+    public void run(String... args) {
+        if (cities.count() > 0) {
+            log.info("City already present; skipping seed.");
+            return;
+        }
+
+        World world = TownGenerator.generate(FIXED_SEED, MONASTIR);
+        CityEntity city = new CityEntity(world.cityName());
+
+        Map<String, Coord> nodeCoords = new HashMap<>();
+        for (RoadNode n : world.nodes()) {
+            nodeCoords.put(n.id(), n.coord());
+            city.getNodes().add(new RoadNodeEntity(city, n.id(), point(n.coord())));
+        }
+        for (Building b : world.buildings()) {
+            city.getBuildings().add(new BuildingEntity(
+                    city, b.id(), b.type(), b.yearBuilt(), b.floors(), b.population(), point(b.coord())));
+        }
+        for (RoadEdge e : world.edges()) {
+            LineString line = gf.createLineString(new Coordinate[]{
+                    coordinate(nodeCoords.get(e.fromNodeId())),
+                    coordinate(nodeCoords.get(e.toNodeId()))
+            });
+            city.getEdges().add(new RoadEdgeEntity(
+                    city, e.id(), e.fromNodeId(), e.toNodeId(), e.lengthMeters(), e.isBridge(), line));
+        }
+        for (Hospital h : world.hospitals()) {
+            city.getHospitals().add(new HospitalEntity(city, h.id(), h.beds(), h.icuBeds(), point(h.coord())));
+        }
+
+        cities.save(city);
+        log.info("Seeded city '{}': {} buildings, {} nodes, {} edges, {} hospitals",
+                city.getName(), world.buildings().size(), world.nodes().size(),
+                world.edges().size(), world.hospitals().size());
+    }
+
+    private Point point(Coord c) {
+        return gf.createPoint(coordinate(c));
+    }
+
+    private static Coordinate coordinate(Coord c) {
+        return new Coordinate(c.lon(), c.lat()); // GeoJSON/PostGIS order: x=lon, y=lat
+    }
+}
