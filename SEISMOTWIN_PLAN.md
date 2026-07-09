@@ -95,10 +95,13 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
       *(popups: buildings show type/yearBuilt/floors/population; hospitals show beds/icuBeds)*
 
 ### 3. Simulation core (the spine — build before quake logic)
-- [ ] `SimEvent {t, type, payload}`; typed event kinds
-- [ ] Tick harness in `sim-core`: `run(input, seed) -> List<SimEvent>`, in-memory World, seeded RNG
+- [x] `SimEvent {t, type, payload}`; typed event kinds
+      *(SimEvent record + SimEventType enum: STARTED/TICK_COMPLETED/ENDED, extensible payload map)*
+- [x] Tick harness in `sim-core`: `run(input, seed) -> List<SimEvent>`, in-memory World, seeded RNG
+      *(SimulationEngine + TickRule/WorldState/EventCollector extension points; one seeded Random threaded)*
 - [ ] `GET /api/scenario/{id}/events` returns the ordered log
-- [ ] Test: same input+seed → identical log
+- [x] Test: same input+seed → identical log
+      *(+ structure test: STARTED@0, ENDED last, horizon+1 TICK_COMPLETED ascending)*
 
 ### 4. Ground motion (tick stage)
 - [ ] Input: epicenter, magnitude, depth
@@ -164,6 +167,11 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-09_ — Task 3: sim-core engine skeleton — `event` (`SimEvent` record + `SimEventType`),
+  `engine` (`TickRule`/`WorldState`/`EventCollector` extension points, `SimulationInput`,
+  `SimulationEngine.run(input, seed)`). Fixed-order pipeline, one seeded `Random` threaded;
+  emits STARTED→(rules→TICK_COMPLETED)×(horizon+1)→ENDED. No concrete rules yet. Pure Java
+  (0 Spring/JPA/JTS). 2 tests (determinism + structure) pass.
 - _2026-07-09_ — Task 2: MapLibre city render (frontend). On load fetches `/api/city`,
   adds roads/buildings/hospitals sources+layers over Monastir (z13, fitBounds). Bridges
   distinct color+width; buildings colored by type with a legend; hospitals visually
