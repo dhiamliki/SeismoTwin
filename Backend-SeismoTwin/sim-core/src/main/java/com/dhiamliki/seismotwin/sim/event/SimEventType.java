@@ -6,6 +6,7 @@ package com.dhiamliki.seismotwin.sim.event;
  */
 public enum SimEventType {
     SIMULATION_STARTED,
+    SHAKING,
     TICK_COMPLETED,
     SIMULATION_ENDED
 }

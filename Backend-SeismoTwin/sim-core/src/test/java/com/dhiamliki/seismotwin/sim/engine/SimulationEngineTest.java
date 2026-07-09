@@ -9,9 +9,12 @@ import org.junit.jupiter.api.Test;
 
 import com.dhiamliki.seismotwin.sim.event.SimEvent;
 import com.dhiamliki.seismotwin.sim.event.SimEventType;
+import com.dhiamliki.seismotwin.sim.world.Coord;
 import com.dhiamliki.seismotwin.sim.world.World;
 
 class SimulationEngineTest {
+
+    private static final Coord EPICENTER = new Coord(35.7643, 10.8113);
 
     private static World emptyWorld() {
         return new World("Test", List.of(), List.of(), List.of(), List.of());
@@ -19,7 +22,7 @@ class SimulationEngineTest {
 
     @Test
     void determinism() {
-        SimulationInput input = new SimulationInput(emptyWorld(), 30);
+        SimulationInput input = new SimulationInput(emptyWorld(), 30, EPICENTER, 6.0, 10.0);
         SimulationEngine engine = new SimulationEngine();
 
         List<SimEvent> a = engine.run(input, 42);
@@ -32,7 +35,7 @@ class SimulationEngineTest {
     @Test
     void structure() {
         int horizon = 10;
-        SimulationInput input = new SimulationInput(emptyWorld(), horizon);
+        SimulationInput input = new SimulationInput(emptyWorld(), horizon, EPICENTER, 6.0, 10.0);
 
         List<SimEvent> log = new SimulationEngine().run(input, 42);
 

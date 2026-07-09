@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
+import com.dhiamliki.seismotwin.sim.engine.rule.ShakingRule;
 import com.dhiamliki.seismotwin.sim.event.SimEvent;
 import com.dhiamliki.seismotwin.sim.event.SimEventType;
 
@@ -20,9 +21,9 @@ public final class SimulationEngine {
 
     private final List<TickRule> rules;
 
-    /** Engine with no rules — emits a clean start/ticks/end lifecycle log. */
+    /** Engine with the standard tick pipeline in fixed order (ground motion first). */
     public SimulationEngine() {
-        this(List.of());
+        this(List.of(new ShakingRule()));
     }
 
     /** Engine running {@code rules} in the given fixed order every tick. */
@@ -32,7 +33,7 @@ public final class SimulationEngine {
 
     public List<SimEvent> run(SimulationInput input, long seed) {
         Random rng = new Random(seed);
-        WorldState state = new WorldState(input.world());
+        WorldState state = new WorldState(input.world(), input.epicenter(), input.magnitude(), input.depthKm());
         List<SimEvent> log = new ArrayList<>();
         EventCollector collector = log::add;
 

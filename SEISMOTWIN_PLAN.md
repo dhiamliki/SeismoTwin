@@ -104,8 +104,10 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
       *(+ structure test: STARTED@0, ENDED last, horizon+1 TICK_COMPLETED ascending)*
 
 ### 4. Ground motion (tick stage)
-- [ ] Input: epicenter, magnitude, depth
-- [ ] Attenuation → intensity per object by distance; emits `SHAKING` events
+- [x] Input: epicenter, magnitude, depth
+      *(SimulationInput extended with epicenter/magnitude/depthKm)*
+- [x] Attenuation → intensity per object by distance; emits `SHAKING` events
+      *(ShakingRule: MMI-like I = C1·M − C2·ln(R) − C3, clamped [0,12]; tick-0 main shock; intensity stored on WorldState)*
 
 ### 5. Building damage + citizen injuries (tick stage)
 - [ ] Fragility curves per type (concrete/steel/brick/wood × age); seeded damage state
@@ -167,6 +169,12 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-09_ — Task 4: ground motion as first TickRule. `SimulationInput` gains
+  epicenter/magnitude/depthKm; `SimEventType.SHAKING` added. `ShakingRule` (engine.rule) —
+  instantaneous tick-0 main shock: haversine epicentral dist → hypocentral R → MMI-like
+  `I=1.5M−1.3ln(R)−1` clamped [0,12], stored per-building on `WorldState` for Task 5,
+  emits one SHAKING event/building. Registered first in engine order. 2 new tests
+  (attenuation monotonicity + determinism) pass; Task 3 tests updated. Pure (0 Spring/JPA/JTS).
 - _2026-07-09_ — Task 3: sim-core engine skeleton — `event` (`SimEvent` record + `SimEventType`),
   `engine` (`TickRule`/`WorldState`/`EventCollector` extension points, `SimulationInput`,
   `SimulationEngine.run(input, seed)`). Fixed-order pipeline, one seeded `Random` threaded;
