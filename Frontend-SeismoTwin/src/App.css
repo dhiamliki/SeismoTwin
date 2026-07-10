@@ -182,3 +182,268 @@
     border-right-color: var(--border);
   }
 }
+
+/* ===== SeismoTwin demo view (Task 10) ===== */
+/* Neutralize the Vite template's centered/bordered #root so the map fills the viewport. */
+#root {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  border: none;
+  text-align: left;
+}
+
+.panel {
+  position: absolute;
+  z-index: 2;
+  background: rgba(17, 20, 28, 0.92);
+  color: #e6e8ee;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 14px 16px;
+  font: 13px/1.4 system-ui, sans-serif;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(6px);
+}
+
+.controls {
+  top: 16px;
+  left: 16px;
+  width: 264px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.panel-title {
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.2px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #aab1c0;
+}
+.field b {
+  color: #fff;
+}
+.field input[type='range'] {
+  width: 100%;
+  accent-color: #f6ad55;
+}
+.field.small input {
+  width: 100%;
+  box-sizing: border-box;
+  background: #0d0f15;
+  color: #fff;
+  border: 1px solid #2a2f3a;
+  border-radius: 6px;
+  padding: 5px 7px;
+  font: 13px system-ui;
+}
+.row {
+  display: flex;
+  gap: 8px;
+}
+.hint {
+  font-size: 11px;
+  color: #8b93a4;
+}
+.sim-btn {
+  background: linear-gradient(180deg, #f6ad55, #dd6b20);
+  color: #1a202c;
+  font-weight: 700;
+  font-size: 14px;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 12px;
+  cursor: pointer;
+}
+.sim-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.error {
+  color: #feb2b2;
+  font-size: 12px;
+}
+.runid {
+  color: #7f8798;
+  font-size: 11px;
+  font-family: var(--mono);
+}
+
+.stats {
+  top: 16px;
+  right: 60px;
+  width: 250px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.counters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.counter-box {
+  background: #0d0f15;
+  border: 1px solid #232833;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.counter-box .cv {
+  font-size: 20px;
+  font-weight: 700;
+  color: #fff;
+}
+.counter-box .cl {
+  font-size: 11px;
+  color: #8b93a4;
+}
+.counter-box.bad .cv {
+  color: #fc8181;
+}
+.counter-box.warn .cv {
+  color: #f6ad55;
+}
+.counter-box.good .cv {
+  color: #68d391;
+}
+.feed {
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.feed-empty {
+  color: #8b93a4;
+  font-size: 12px;
+}
+.ev {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  grid-template-areas: 't type' 't d';
+  gap: 0 8px;
+  font-size: 11px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #0d0f15;
+  border-left: 3px solid #4a5568;
+}
+.ev-t {
+  grid-area: t;
+  color: #7f8798;
+  font-family: var(--mono);
+}
+.ev-type {
+  grid-area: type;
+  font-weight: 700;
+  color: #cbd5e0;
+}
+.ev-d {
+  grid-area: d;
+  color: #8b93a4;
+  font-family: var(--mono);
+}
+.ev-DAMAGE { border-left-color: #ed8936; }
+.ev-ROAD_BLOCKED, .ev-BRIDGE_FAILED { border-left-color: #ff2d2d; }
+.ev-DISPATCH, .ev-ARRIVAL { border-left-color: #facc15; }
+.ev-ADMITTED { border-left-color: #68d391; }
+.ev-HOSPITAL_FULL, .ev-TRANSFER { border-left-color: #f6ad55; }
+.ev-DECEASED { border-left-color: #fc8181; }
+
+.scrubber {
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(760px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.play {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: #f6ad55;
+  color: #1a202c;
+  font-size: 15px;
+  cursor: pointer;
+  flex: none;
+}
+.play:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.scrub {
+  flex: 1;
+  accent-color: #f6ad55;
+}
+.tickread {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: #cbd5e0;
+  min-width: 74px;
+  text-align: right;
+}
+.speeds {
+  display: flex;
+  gap: 4px;
+}
+.sp {
+  background: #0d0f15;
+  color: #aab1c0;
+  border: 1px solid #2a2f3a;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.sp.active {
+  background: #f6ad55;
+  color: #1a202c;
+  border-color: #f6ad55;
+  font-weight: 700;
+}
+
+.legend {
+  bottom: 16px;
+  left: 16px;
+  font-size: 12px;
+}
+
+/* Map markers */
+.epicenter {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(246, 173, 85, 0.35);
+  border: 2px solid #f6ad55;
+  box-shadow: 0 0 0 0 rgba(246, 173, 85, 0.7);
+  animation: epi-pulse 1.6s infinite;
+}
+@keyframes epi-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(246, 173, 85, 0.7); }
+  70% { box-shadow: 0 0 0 16px rgba(246, 173, 85, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(246, 173, 85, 0); }
+}
+.hosp-count {
+  background: #111827;
+  color: #fff;
+  font: 700 11px var(--mono);
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid #d00000;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.hosp-count.full {
+  background: #dd6b20;
+  border-color: #f6ad55;
+  color: #1a202c;
+}

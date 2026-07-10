@@ -136,8 +136,11 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ### 9. Statistics (tick stage) + timeline scrubber (frontend)
 - [ ] Per-tick stats event (casualties, blocked roads, hospital load)
-- [ ] Frontend: load log; play/pause/speed; scrub bar applies events `t <= cursor`
-- [ ] Map visibly reacts over time: colors change, roads redden, vehicles move, hospitals fill
+      *(Task 10: counters derived client-side from the log at the cursor — server-side stats event deferred)*
+- [x] Frontend: load log; play/pause/speed; scrub bar applies events `t <= cursor`
+      *(Task 10: control panel (magnitude slider/depth/seed, click-map epicenter) POSTs /api/simulate; play/pause + 1×–8× speed + draggable scrub 0..horizon; pure `derive(events,cursor)` recomputes cumulative state so backward scrubbing is correct)*
+- [x] Map visibly reacts over time: colors change, roads redden, vehicles move, hospitals fill
+      *(Task 10: buildings recolor by worst DAMAGE (SAFE→COLLAPSED ramp), ROAD_BLOCKED/BRIDGE_FAILED edges go dashed red, ambulances interpolate hospital→building between dispatch tick & etaTick, hospitals show admitted/beds + flash on HOSPITAL_FULL; live event feed + casualties/blocked/admitted counters)*
 
 ### 10. Demo polish
 - [ ] 2–3 preset scenarios (small/medium/large quake)
@@ -176,6 +179,21 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-10_ — Task 10: earthquake trigger + timeline scrubber (frontend only). Rewrote
+  `App.jsx`: control panel (magnitude 4–8 slider, depthKm/seed/horizon, click-map epicenter
+  with a pulsing marker) POSTs `/api/simulate` and loads the event log. Timeline scrubber
+  (play/pause, 1×–8× speed via rAF loop, draggable 0..horizon bar, tick readout). Replay is
+  a pure `derive(events, cursor)` → worst-damage-so-far per building, blocked edges, admitted
+  counts, casualties, en-route ambulances; recomputed from scratch each cursor so backward
+  scrubbing is correct. Map: buildings recolor SAFE→COLLAPSED, blocked roads/bridges dashed
+  red overlay, ambulance markers interpolate hospital→building between dispatch & etaTick,
+  hospital admitted/beds markers flash on HOSPITAL_FULL; live event feed + counters panel.
+  App.css panels/markers; neutralized the Vite template `#root`. Verified: `npm run lint`
+  clean, `npm run build` OK; `derive()` validated on a real M6.8/seed42 log (118 events,
+  horizon 40) — cumulative monotonic forward + backward-scrub==forward recompute both true,
+  ambulances active mid-flight, 5 admitted. (Browser visual scrub not auto-driven; the
+  running :8080 backend was a pre-Task-9 instance, so the endpoint + logic were verified
+  against a fresh backend on :8090.)
 - _2026-07-10_ — Task 9: simulate endpoint + run persistence (app module; sim-core untouched).
   `WorldAssembler` translates persisted JPA entities → pure sim-core `World` at the boundary
   (reverse of TownSeeder; engine never sees an entity). Flyway V3 adds `simulation_run` +

@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import './App.css'
 
 const MONASTIR = [10.8113, 35.7643]
 
-// Building colors by type (kept in sync with the legend below).
+// Building colors by type (undamaged); kept in sync with the legend.
 const TYPE_COLORS = {
   CONCRETE: '#9e9e9e',
   STEEL: '#2b6cb0',
@@ -12,9 +13,118 @@ const TYPE_COLORS = {
   WOOD: '#2f855a',
 }
 
+// Worst-damage-so-far color ramp. 0 = SAFE keeps the type color; 1..4 escalate.
+const DMG_ORDER = { SAFE: 0, MINOR: 1, MODERATE: 2, MAJOR: 3, COLLAPSED: 4 }
+const DMG_COLORS = { 1: '#f6e05e', 2: '#ed8936', 3: '#e53e3e', 4: '#1a202c' }
+
+const SPEEDS = [
+  { label: '1×', v: 4 },
+  { label: '2×', v: 8 },
+  { label: '4×', v: 16 },
+  { label: '8×', v: 32 },
+]
+
+// ---- Pure replay: derive cumulative map state for a given (float) cursor ----
+// Every field is recomputed from scratch each call, so scrubbing backward is correct.
+function derive(events, cursor, hospitalCoords, buildingCoords) {
+  const worstDmg = {}
+  const blocked = new Set()
+  const admitted = {}
+  const flash = new Set()
+  const ambulances = []
+  let casualties = 0
+  const applied = []
+
+  for (const e of events) {
+    const p = e.payload || {}
+
+    // Ambulances animate from dispatch tick to etaTick, even while eta > cursor.
+    if (e.type === 'DISPATCH' && e.tick <= cursor) {
+      const eta = Number(p.etaTick)
+      const from = hospitalCoords[p.hospitalId]
+      const to = buildingCoords[p.buildingId]
+      if (from && to && cursor <= eta) {
+        const span = Math.max(1e-6, eta - e.tick)
+        const f = Math.min(1, Math.max(0, (cursor - e.tick) / span))
+        ambulances.push({
+          lon: from[0] + (to[0] - from[0]) * f,
+          lat: from[1] + (to[1] - from[1]) * f,
+        })
+      }
+    }
+
+    if (e.tick > cursor) continue
+    applied.push(e)
+    switch (e.type) {
+      case 'DAMAGE': {
+        const i = DMG_ORDER[p.damageState] ?? 0
+        if (i > (worstDmg[p.buildingId] ?? -1)) worstDmg[p.buildingId] = i
+        break
+      }
+      case 'ROAD_BLOCKED':
+      case 'BRIDGE_FAILED':
+        if (p.edgeId != null) blocked.add(p.edgeId)
+        break
+      case 'ADMITTED':
+        admitted[p.hospitalId] = (admitted[p.hospitalId] || 0) + 1
+        break
+      case 'DECEASED':
+        casualties += 1
+        break
+      case 'HOSPITAL_FULL':
+        if (Math.floor(cursor) === e.tick) flash.add(p.hospitalId) // brief flash on its tick
+        break
+      default:
+        break
+    }
+  }
+
+  const admittedTotal = Object.values(admitted).reduce((a, b) => a + b, 0)
+  return {
+    worstDmg,
+    blocked,
+    admitted,
+    admittedTotal,
+    flash,
+    ambulances,
+    casualties,
+    blockedCount: blocked.size,
+    feed: applied.slice(-14).reverse(),
+  }
+}
+
 function App() {
   const mapContainer = useRef(null)
+  const mapRef = useRef(null)
+  const cityRef = useRef(null) // enriched base FeatureCollections
+  const hospCoordRef = useRef({})
+  const bldgCoordRef = useRef({})
+  const capacityRef = useRef({})
+  const hospMarkersRef = useRef(new Map())
+  const epiMarkerRef = useRef(null)
 
+  const [ready, setReady] = useState(false)
+  const [epicenter, setEpicenter] = useState(MONASTIR)
+  const [magnitude, setMagnitude] = useState(6.8)
+  const [depthKm, setDepthKm] = useState(10)
+  const [seed, setSeed] = useState(42)
+  const [horizonMinutes, setHorizonMinutes] = useState(120)
+
+  const [events, setEvents] = useState([])
+  const [horizon, setHorizon] = useState(0)
+  const [cursor, setCursor] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [speed, setSpeed] = useState(SPEEDS[1].v)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState(null)
+  const [runId, setRunId] = useState(null)
+
+  const derived = useMemo(
+    () => derive(events, cursor, hospCoordRef.current, bldgCoordRef.current),
+    [events, cursor],
+  )
+
+  // ---- Map init (once) ----
   useEffect(() => {
     const map = new maplibregl.Map({
       container: mapContainer.current,
@@ -22,7 +132,9 @@ function App() {
       center: MONASTIR,
       zoom: 13,
     })
+    mapRef.current = map
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
+    map.on('click', (e) => setEpicenter([e.lngLat.lng, e.lngLat.lat]))
 
     map.on('load', async () => {
       let city
@@ -30,14 +142,45 @@ function App() {
         city = await (await fetch('/api/city')).json()
       } catch (err) {
         console.error('/api/city failed', err)
+        setError('Failed to load city')
         return
       }
 
-      map.addSource('roads', { type: 'geojson', data: city.roads })
-      map.addSource('buildings', { type: 'geojson', data: city.buildings })
-      map.addSource('hospitals', { type: 'geojson', data: city.hospitals })
+      // Enrich base data with the replay props so paint expressions always resolve.
+      const buildings = {
+        ...city.buildings,
+        features: city.buildings.features.map((f) => ({
+          ...f,
+          properties: { ...f.properties, color: TYPE_COLORS[f.properties.type] || '#000' },
+        })),
+      }
+      const roads = {
+        ...city.roads,
+        features: city.roads.features.map((f) => ({
+          ...f,
+          properties: { ...f.properties, blocked: false },
+        })),
+      }
+      const hospitals = {
+        ...city.hospitals,
+        features: city.hospitals.features.map((f) => ({
+          ...f,
+          properties: { ...f.properties, full: false },
+        })),
+      }
+      cityRef.current = { buildings, roads, hospitals }
 
-      // Roads under buildings under hospitals (draw order = insertion order).
+      for (const f of buildings.features) bldgCoordRef.current[f.properties.id] = f.geometry.coordinates
+      for (const f of hospitals.features) {
+        hospCoordRef.current[f.properties.id] = f.geometry.coordinates
+        capacityRef.current[f.properties.id] = f.properties.beds
+      }
+
+      map.addSource('roads', { type: 'geojson', data: roads })
+      map.addSource('buildings', { type: 'geojson', data: buildings })
+      map.addSource('hospitals', { type: 'geojson', data: hospitals })
+      map.addSource('ambulances', { type: 'geojson', data: emptyFC() })
+
       map.addLayer({
         id: 'roads',
         type: 'line',
@@ -48,99 +191,315 @@ function App() {
           'line-width': ['case', ['get', 'isBridge'], 6, 2.5],
         },
       })
-
+      map.addLayer({
+        id: 'roads-blocked',
+        type: 'line',
+        source: 'roads',
+        filter: ['==', ['get', 'blocked'], true],
+        layout: { 'line-cap': 'butt', 'line-join': 'round' },
+        paint: { 'line-color': '#ff2d2d', 'line-width': 5, 'line-dasharray': [1.5, 1.2] },
+      })
       map.addLayer({
         id: 'buildings',
         type: 'circle',
         source: 'buildings',
         paint: {
           'circle-radius': 6,
-          'circle-color': [
-            'match',
-            ['get', 'type'],
-            'CONCRETE', TYPE_COLORS.CONCRETE,
-            'STEEL', TYPE_COLORS.STEEL,
-            'BRICK', TYPE_COLORS.BRICK,
-            'WOOD', TYPE_COLORS.WOOD,
-            '#000000',
-          ],
+          'circle-color': ['get', 'color'],
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 1.5,
         },
       })
-
       map.addLayer({
         id: 'hospitals',
         type: 'circle',
         source: 'hospitals',
         paint: {
-          'circle-radius': 10,
+          'circle-radius': ['case', ['get', 'full'], 14, 10],
           'circle-color': '#ffffff',
-          'circle-stroke-color': '#d00000',
+          'circle-stroke-color': ['case', ['get', 'full'], '#f59e0b', '#d00000'],
           'circle-stroke-width': 4,
+        },
+      })
+      map.addLayer({
+        id: 'ambulances',
+        type: 'circle',
+        source: 'ambulances',
+        paint: {
+          'circle-radius': 7,
+          'circle-color': '#111827',
+          'circle-stroke-color': '#facc15',
+          'circle-stroke-width': 3,
         },
       })
 
       // Fit the whole town in view.
       const bounds = new maplibregl.LngLatBounds()
-      for (const fc of [city.buildings, city.roads, city.hospitals]) {
+      for (const fc of [buildings, roads, hospitals]) {
         for (const f of fc.features) {
           const g = f.geometry
           if (g.type === 'Point') bounds.extend(g.coordinates)
           else if (g.type === 'LineString') g.coordinates.forEach((c) => bounds.extend(c))
         }
       }
-      if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 60, maxZoom: 15 })
+      if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 70, maxZoom: 15 })
 
-      // Popups for buildings and hospitals.
+      // Hospital admitted/capacity markers.
+      for (const f of hospitals.features) {
+        const el = document.createElement('div')
+        el.className = 'hosp-count'
+        el.textContent = `0/${f.properties.beds}`
+        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -13] })
+          .setLngLat(f.geometry.coordinates)
+          .addTo(map)
+        hospMarkersRef.current.set(f.properties.id, { marker, el })
+      }
+
+      // Epicenter marker (draggable via map click).
+      const epi = document.createElement('div')
+      epi.className = 'epicenter'
+      epiMarkerRef.current = new maplibregl.Marker({ element: epi })
+        .setLngLat(MONASTIR)
+        .addTo(map)
+
+      // Popups.
       const rows = (obj, keys) =>
         keys.map(([k, label]) => `<div><b>${label}:</b> ${obj[k]}</div>`).join('')
-
       map.on('click', 'buildings', (e) => {
         const p = e.features[0].properties
         new maplibregl.Popup()
           .setLngLat(e.lngLat)
           .setHTML(
             `<strong>Building ${p.id}</strong>` +
-              rows(p, [
-                ['type', 'Type'],
-                ['yearBuilt', 'Year built'],
-                ['floors', 'Floors'],
-                ['population', 'Population'],
-              ]),
+              rows(p, [['type', 'Type'], ['yearBuilt', 'Year built'], ['floors', 'Floors'], ['population', 'Population']]),
           )
           .addTo(map)
       })
-
       map.on('click', 'hospitals', (e) => {
         const p = e.features[0].properties
         new maplibregl.Popup()
           .setLngLat(e.lngLat)
-          .setHTML(
-            `<strong>Hospital ${p.id}</strong>` +
-              rows(p, [
-                ['beds', 'Beds'],
-                ['icuBeds', 'ICU beds'],
-              ]),
-          )
+          .setHTML(`<strong>Hospital ${p.id}</strong>` + rows(p, [['beds', 'Beds'], ['icuBeds', 'ICU beds']]))
           .addTo(map)
       })
-
       for (const layer of ['buildings', 'hospitals']) {
         map.on('mouseenter', layer, () => (map.getCanvas().style.cursor = 'pointer'))
         map.on('mouseleave', layer, () => (map.getCanvas().style.cursor = ''))
       }
+
+      setReady(true)
     })
 
     return () => map.remove()
   }, [])
 
+  // ---- Keep the epicenter marker in sync ----
+  useEffect(() => {
+    if (epiMarkerRef.current) epiMarkerRef.current.setLngLat(epicenter)
+  }, [epicenter])
+
+  // ---- Apply derived state to the map on every cursor/events change ----
+  useEffect(() => {
+    const map = mapRef.current
+    const city = cityRef.current
+    if (!ready || !map || !city) return
+
+    map.getSource('buildings').setData({
+      ...city.buildings,
+      features: city.buildings.features.map((f) => {
+        const w = derived.worstDmg[f.properties.id] ?? 0
+        const color = w === 0 ? TYPE_COLORS[f.properties.type] || '#000' : DMG_COLORS[w]
+        return { ...f, properties: { ...f.properties, color } }
+      }),
+    })
+    map.getSource('roads').setData({
+      ...city.roads,
+      features: city.roads.features.map((f) => ({
+        ...f,
+        properties: { ...f.properties, blocked: derived.blocked.has(f.properties.id) },
+      })),
+    })
+    map.getSource('hospitals').setData({
+      ...city.hospitals,
+      features: city.hospitals.features.map((f) => ({
+        ...f,
+        properties: { ...f.properties, full: derived.flash.has(f.properties.id) },
+      })),
+    })
+    map.getSource('ambulances').setData({
+      type: 'FeatureCollection',
+      features: derived.ambulances.map((a) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [a.lon, a.lat] },
+        properties: {},
+      })),
+    })
+
+    for (const [id, { el }] of hospMarkersRef.current) {
+      el.textContent = `${derived.admitted[id] || 0}/${capacityRef.current[id] ?? 0}`
+      el.classList.toggle('full', derived.flash.has(id))
+    }
+  }, [derived, ready])
+
+  // ---- Playback loop ----
+  useEffect(() => {
+    if (!playing) return
+    let raf
+    let last = null
+    const step = (ts) => {
+      if (last == null) last = ts
+      const dt = (ts - last) / 1000
+      last = ts
+      setCursor((c) => {
+        const n = c + dt * speed
+        if (n >= horizon) {
+          setPlaying(false)
+          return horizon
+        }
+        return n
+      })
+      raf = requestAnimationFrame(step)
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [playing, speed, horizon])
+
+  async function simulate() {
+    setLoading(true)
+    setError(null)
+    setPlaying(false)
+    try {
+      const res = await fetch('/api/simulate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          epicenter: { lon: epicenter[0], lat: epicenter[1] },
+          magnitude: Number(magnitude),
+          depthKm: Number(depthKm),
+          seed: Number(seed),
+          horizonMinutes: Number(horizonMinutes),
+        }),
+      })
+      if (!res.ok) throw new Error(`simulate failed: HTTP ${res.status}`)
+      const data = await res.json()
+      const evs = data.events || []
+      setEvents(evs)
+      setHorizon(evs.reduce((m, e) => Math.max(m, e.tick), 0))
+      setCursor(0)
+      setRunId(data.runId)
+    } catch (err) {
+      console.error(err)
+      setError(String(err.message || err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function togglePlay() {
+    if (!events.length) return
+    if (!playing && cursor >= horizon) setCursor(0)
+    setPlaying((p) => !p)
+  }
+
+  const hasRun = events.length > 0
+
   return (
     <>
       <div ref={mapContainer} style={{ position: 'absolute', inset: 0 }} />
+
+      {/* Control panel */}
+      <div className="panel controls">
+        <div className="panel-title">SeismoTwin — Quake Simulator</div>
+        <label className="field">
+          <span>Magnitude <b>{Number(magnitude).toFixed(1)}</b></span>
+          <input type="range" min="4" max="8" step="0.1" value={magnitude}
+            onChange={(e) => setMagnitude(e.target.value)} />
+        </label>
+        <div className="row">
+          <label className="field small">
+            <span>Depth (km)</span>
+            <input type="number" min="1" step="1" value={depthKm}
+              onChange={(e) => setDepthKm(e.target.value)} />
+          </label>
+          <label className="field small">
+            <span>Seed</span>
+            <input type="number" step="1" value={seed}
+              onChange={(e) => setSeed(e.target.value)} />
+          </label>
+          <label className="field small">
+            <span>Horizon</span>
+            <input type="number" min="1" step="10" value={horizonMinutes}
+              onChange={(e) => setHorizonMinutes(e.target.value)} />
+          </label>
+        </div>
+        <div className="hint">Epicenter: {epicenter[1].toFixed(4)}, {epicenter[0].toFixed(4)} — click the map to move it</div>
+        <button className="sim-btn" onClick={simulate} disabled={loading}>
+          {loading ? 'Simulating…' : '⚡ Simulate'}
+        </button>
+        {error && <div className="error">{error}</div>}
+        {runId && <div className="runid">run {runId.slice(0, 8)}…</div>}
+      </div>
+
+      {/* Counters + live event feed */}
+      <div className="panel stats">
+        <div className="counters">
+          <Counter label="Tick" value={`${Math.floor(cursor)}/${horizon}`} />
+          <Counter label="Casualties" value={derived.casualties} tone="bad" />
+          <Counter label="Blocked roads" value={derived.blockedCount} tone="warn" />
+          <Counter label="Admitted" value={derived.admittedTotal} tone="good" />
+        </div>
+        <div className="feed">
+          {derived.feed.length === 0 && <div className="feed-empty">No events yet — run a simulation.</div>}
+          {derived.feed.map((e, i) => (
+            <div className={`ev ev-${e.type}`} key={i}>
+              <span className="ev-t">t{e.tick}</span>
+              <span className="ev-type">{e.type}</span>
+              <span className="ev-d">{eventDetail(e)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Timeline scrubber */}
+      <div className="panel scrubber">
+        <button className="play" onClick={togglePlay} disabled={!hasRun}>
+          {playing ? '❚❚' : '▶'}
+        </button>
+        <input className="scrub" type="range" min="0" max={horizon || 1} step="0.01"
+          value={cursor} disabled={!hasRun}
+          onChange={(e) => { setPlaying(false); setCursor(Number(e.target.value)) }} />
+        <div className="tickread">t {Math.floor(cursor)} / {horizon}</div>
+        <div className="speeds">
+          {SPEEDS.map((s) => (
+            <button key={s.v} className={speed === s.v ? 'sp active' : 'sp'}
+              onClick={() => setSpeed(s.v)}>{s.label}</button>
+          ))}
+        </div>
+      </div>
+
       <Legend />
     </>
   )
+}
+
+function Counter({ label, value, tone }) {
+  return (
+    <div className={`counter-box ${tone || ''}`}>
+      <div className="cv">{value}</div>
+      <div className="cl">{label}</div>
+    </div>
+  )
+}
+
+function eventDetail(e) {
+  const p = e.payload || {}
+  if (p.buildingId && p.hospitalId) return `${p.buildingId}→${p.hospitalId}`
+  if (p.damageState) return `${p.buildingId} ${p.damageState}`
+  return p.buildingId || p.edgeId || p.hospitalId || ''
+}
+
+function emptyFC() {
+  return { type: 'FeatureCollection', features: [] }
 }
 
 function Legend() {
@@ -156,39 +515,14 @@ function Legend() {
   })
   const row = { display: 'flex', alignItems: 'center', margin: '3px 0' }
   return (
-    <div
-      style={{
-        position: 'absolute',
-        bottom: 16,
-        left: 16,
-        background: 'rgba(255,255,255,0.95)',
-        color: '#1a202c',
-        padding: '10px 14px',
-        borderRadius: 8,
-        font: '13px system-ui, sans-serif',
-        boxShadow: '0 2px 8px rgba(0,0,0,0.25)',
-        zIndex: 1,
-      }}
-    >
-      <div style={{ fontWeight: 600, marginBottom: 6 }}>Legend</div>
-      {Object.entries(TYPE_COLORS).map(([type, color]) => (
-        <div key={type} style={row}>
-          <span style={swatch(color)} />
-          {type}
-        </div>
+    <div className="panel legend">
+      <div style={{ fontWeight: 600, marginBottom: 6 }}>Damage</div>
+      {[['SAFE', '#2f855a'], ['MINOR', DMG_COLORS[1]], ['MODERATE', DMG_COLORS[2]], ['MAJOR', DMG_COLORS[3]], ['COLLAPSED', DMG_COLORS[4]]].map(([t, c]) => (
+        <div key={t} style={row}><span style={swatch(c)} />{t}</div>
       ))}
-      <div style={row}>
-        <span style={swatch('#fff', '4px solid #d00000')} />
-        Hospital
-      </div>
-      <div style={row}>
-        <span style={{ ...swatch('#e53e3e'), borderRadius: 2, height: 6 }} />
-        Bridge
-      </div>
-      <div style={row}>
-        <span style={{ ...swatch('#6b7280'), borderRadius: 2, height: 4 }} />
-        Road
-      </div>
+      <div style={row}><span style={swatch('#fff', '4px solid #d00000')} />Hospital</div>
+      <div style={row}><span style={swatch('#111827', '3px solid #facc15')} />Ambulance</div>
+      <div style={row}><span style={{ ...swatch('#ff2d2d'), borderRadius: 2, height: 4 }} />Blocked road</div>
     </div>
   )
 }
