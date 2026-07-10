@@ -6,8 +6,8 @@ services:
       - "5433:5432"
     environment:
       POSTGRES_DB: seismotwin
-      POSTGRES_USER: seismotwin
-      POSTGRES_PASSWORD: seismotwin
+      POSTGRES_USER: ${DB_USER:-seismotwin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-seismotwin}
     volumes:
       - seismotwin-db-data:/var/lib/postgresql/data
 

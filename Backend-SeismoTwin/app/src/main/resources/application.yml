@@ -3,8 +3,8 @@ spring:
     name: seismotwin
   datasource:
     url: jdbc:postgresql://localhost:5433/seismotwin
-    username: seismotwin
-    password: seismotwin
+    username: ${DB_USER:seismotwin}
+    password: ${DB_PASSWORD:seismotwin}
   jpa:
     hibernate:
       ddl-auto: validate
