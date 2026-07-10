@@ -98,7 +98,8 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
       *(SimEvent record + SimEventType enum: STARTED/TICK_COMPLETED/ENDED, extensible payload map)*
 - [x] Tick harness in `sim-core`: `run(input, seed) -> List<SimEvent>`, in-memory World, seeded RNG
       *(SimulationEngine + TickRule/WorldState/EventCollector extension points; one seeded Random threaded)*
-- [ ] `GET /api/scenario/{id}/events` returns the ordered log
+- [x] `GET /api/scenario/{id}/events` returns the ordered log
+      *(Task 9: `POST /api/simulate` runs a quake on the seeded city, persists the run + ordered event log, returns runId + events; `GET /api/runs/{runId}` replays the same. WorldAssembler maps JPA entities → pure sim-core World at the boundary; runs stored in Flyway V3 simulation_run/sim_event, payload as JSONB)*
 - [x] Test: same input+seed → identical log
       *(+ structure test: STARTED@0, ENDED last, horizon+1 TICK_COMPLETED ascending)*
 
@@ -175,6 +176,17 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-10_ — Task 9: simulate endpoint + run persistence (app module; sim-core untouched).
+  `WorldAssembler` translates persisted JPA entities → pure sim-core `World` at the boundary
+  (reverse of TownSeeder; engine never sees an entity). Flyway V3 adds `simulation_run` +
+  `sim_event` (payload JSONB via Hibernate native `@JdbcTypeCode(SqlTypes.JSON)`, `ordinal`
+  preserves order) with JPA entities + `SimulationRunRepository`. `SimulationService`
+  (@Transactional): assemble world → `SimulationInput` → `SimulationEngine.run(input, seed)`
+  → persist run + ordered log → DTOs. `POST /api/simulate` (validated: magnitude 4–8,
+  depthKm>0, horizon default 120) returns `{runId, input echo, events[]}`; `GET
+  /api/runs/{runId}` replays the same. Verified vs PostGIS: V3 applied; M6.8/10km/seed42
+  → 108 events (30 SHAKING, 30 DAMAGE, 5 DISPATCH/ARRIVAL/ADMITTED); GET returns identical
+  log. No sim-core/JPA types on the wire.
 - _2026-07-10_ — Task 8: hospital capacity + overflow (final M1 engine rule).
   `SimEventType.ADMITTED/HOSPITAL_FULL/TRANSFER/DECEASED`. `WorldState` tracks per-hospital
   occupancy vs `Hospital.beds` (init 0): `occupancyOf/remainingBeds/admit/release` +
