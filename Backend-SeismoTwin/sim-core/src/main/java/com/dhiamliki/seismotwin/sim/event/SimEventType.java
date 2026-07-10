@@ -13,6 +13,10 @@ public enum SimEventType {
     DISPATCH,
     ARRIVAL,
     UNREACHABLE,
+    ADMITTED,
+    HOSPITAL_FULL,
+    TRANSFER,
+    DECEASED,
     TICK_COMPLETED,
     SIMULATION_ENDED
 }

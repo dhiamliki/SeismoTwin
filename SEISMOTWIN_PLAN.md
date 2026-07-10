@@ -128,8 +128,10 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 - [ ] Delay worsens outcome → `OUTCOME` events
 
 ### 8. Hospital capacity (tick stage)
-- [ ] Beds/ICU capacity fills as citizens arrive
-- [ ] Overflow → transfer to next-nearest → `TRANSFER`/`OVERFLOW`
+- [x] Beds/ICU capacity fills as citizens arrive
+      *(WorldState tracks per-hospital occupancy vs Hospital.beds — occupancyOf/remainingBeds/admit/release, init 0; HospitalRule admits arriving patients → ADMITTED)*
+- [x] Overflow → transfer to next-nearest → `TRANSFER`/`OVERFLOW`
+      *(full hospital → HOSPITAL_FULL once/tick → TRANSFER to nearest hospital with capacity by travel time on the damaged graph (reuses arrival seam); DECEASED if none reachable or transfer cap (once) hit)*
 
 ### 9. Statistics (tick stage) + timeline scrubber (frontend)
 - [ ] Per-tick stats event (casualties, blocked roads, hospital load)
@@ -173,6 +175,16 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-10_ — Task 8: hospital capacity + overflow (final M1 engine rule).
+  `SimEventType.ADMITTED/HOSPITAL_FULL/TRANSFER/DECEASED`. `WorldState` tracks per-hospital
+  occupancy vs `Hospital.beds` (init 0): `occupancyOf/remainingBeds/admit/release` +
+  transfer-loop guard (`markTransferred/wasTransferred`). `HospitalRule` (after DispatchRule,
+  spans ticks): consumes arrivals via the `arrivals()` seam filtered by etaTick; free bed →
+  ADMITTED, full → HOSPITAL_FULL (once/hospital/tick) → TRANSFER to nearest hospital WITH
+  capacity by travel time on the damaged graph (reuses scheduleArrival, ETA ≥ tick+1), else
+  DECEASED; transfer capped once per patient. Deterministic (buildingId-sorted, id-tiebreak,
+  no RNG); occupancy gated so it never exceeds beds. 2 tests (determinism + overflow) pass;
+  13 total. Pure (0 Spring/JPA/JTS).
 - _2026-07-09_ — Task 7: routing + ambulance dispatch. `sim.engine.routing` (`RouteGraph`
   excluding blocked edges, Dijkstra, weight=length/500 m·min⁻¹, nearest-node snapping).
   `SimEventType.DISPATCH/ARRIVAL/UNREACHABLE`; `AmbulanceArrival` + WorldState seam

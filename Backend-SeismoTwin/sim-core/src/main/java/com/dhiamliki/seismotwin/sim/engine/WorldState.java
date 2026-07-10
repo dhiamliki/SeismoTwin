@@ -15,6 +15,7 @@ import java.util.Set;
 import com.dhiamliki.seismotwin.sim.world.Building;
 import com.dhiamliki.seismotwin.sim.world.Coord;
 import com.dhiamliki.seismotwin.sim.world.DamageState;
+import com.dhiamliki.seismotwin.sim.world.Hospital;
 import com.dhiamliki.seismotwin.sim.world.World;
 
 /**
@@ -47,11 +48,22 @@ public final class WorldState {
     /** Ambulances that have arrived (the seam Task 8 reads for hospital capacity). */
     private final List<AmbulanceArrival> arrivals = new ArrayList<>();
 
+    /** Total bed capacity per hospital (from the seed world; never mutated). */
+    private final Map<String, Integer> bedCapacity = new HashMap<>();
+    /** Current patient count per hospital; starts at 0, mutated by admit/release. */
+    private final Map<String, Integer> occupancy = new HashMap<>();
+    /** Patients already transferred once (transfer-loop guard for the hospital rule). */
+    private final Set<String> transferred = new HashSet<>();
+
     public WorldState(World world, Coord epicenter, double magnitude, double depthKm) {
         this.world = world;
         this.epicenter = epicenter;
         this.magnitude = magnitude;
         this.depthKm = depthKm;
+        for (Hospital h : world.hospitals()) { // occupancy initialised to 0 at simulation start
+            bedCapacity.put(h.id(), h.beds());
+            occupancy.put(h.id(), 0);
+        }
     }
 
     public World world() {
@@ -145,5 +157,34 @@ public final class WorldState {
     /** Completed ambulance arrivals so far — the seam for Task 8 (hospital capacity). */
     public List<AmbulanceArrival> arrivals() {
         return Collections.unmodifiableList(arrivals);
+    }
+
+    /** Current patient count at a hospital (0 if unknown). */
+    public int occupancyOf(String hospitalId) {
+        return occupancy.getOrDefault(hospitalId, 0);
+    }
+
+    /** Free beds at a hospital = capacity − occupancy (0 if unknown). */
+    public int remainingBeds(String hospitalId) {
+        return bedCapacity.getOrDefault(hospitalId, 0) - occupancyOf(hospitalId);
+    }
+
+    /** Admit one patient; occupancy never exceeds capacity (callers check remainingBeds). */
+    public void admit(String hospitalId) {
+        occupancy.merge(hospitalId, 1, Integer::sum);
+    }
+
+    /** Release one patient (floored at 0). */
+    public void release(String hospitalId) {
+        occupancy.computeIfPresent(hospitalId, (k, v) -> Math.max(0, v - 1));
+    }
+
+    /** Mark a patient as having been transferred once (transfer-loop guard). */
+    public void markTransferred(String buildingId) {
+        transferred.add(buildingId);
+    }
+
+    public boolean wasTransferred(String buildingId) {
+        return transferred.contains(buildingId);
     }
 }
