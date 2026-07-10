@@ -1,7 +1,7 @@
 # SeismoTwin
 
 Earthquake digital-twin platform. See [SEISMOTWIN_PLAN.md](SEISMOTWIN_PLAN.md) for the
-full vision and roadmap, and [CLAUDE.md](CLAUDE.md) for architecture & conventions.
+full vision and roadmap, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture & conventions.
 
 ## Layout
 - `Backend-SeismoTwin/` — two-module Maven build: `sim-core` (pure Java engine) + `app` (Spring Boot).

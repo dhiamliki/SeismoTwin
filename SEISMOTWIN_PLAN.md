@@ -1,8 +1,7 @@
 # SeismoTwin — Master Build Plan & Progress Checklist
 
 > **Purpose:** single source of truth for what we're building and what's done.
-> **Owner of updates:** whoever completes a task ticks its box. Claude Code should
-> update this file as part of finishing a task.
+> **Owner of updates:** this file is updated as tasks are completed.
 > **Legend:** `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked/needs decision
 
 ---
@@ -22,7 +21,7 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ---
 
-## Architecture & Conventions  *(copy this section into repo-root `CLAUDE.md`)*
+## Architecture & Conventions
 
 - **Modular monolith, not microservices.** One Spring Boot app, packages by domain.
   Split services out later *only* when a real bottleneck proves the boundary.
@@ -65,7 +64,7 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 ## Phase 0 — Foundation (thin)
 
 - [x] Repo layout: `Backend-SeismoTwin/` + `Frontend-SeismoTwin/`; root `.gitignore`; README stub
-- [x] `CLAUDE.md` at root (paste Architecture & Conventions above)
+- [x] Architecture & conventions documented in docs/ARCHITECTURE.md
 - [x] `docker-compose.yml`: Postgres + PostGIS
 - [x] `backend/` = **two-module Maven build**:
       - `sim-core` (plain Java, no Spring) — empty domain packages
