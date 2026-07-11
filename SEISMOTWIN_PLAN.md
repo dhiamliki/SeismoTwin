@@ -156,6 +156,10 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 - [ ] Analytics dashboard: casualties, response time, survival rate, hospital capacity
 - [ ] Aftershocks; richer HAZUS fragility set
 - [ ] Import a real small city from OpenStreetMap (buildings + road graph)
+  - [x] OSM extraction (Task 11a): `scripts/osm/extract.mjs` (run-once, offline; built-in
+        fetch, no deps) queries Overpass for central Monastir → `data/monastir.json` (routable
+        road graph = largest connected component, building footprints + heights, hospitals).
+        The app has no runtime Overpass dependency; a later Java importer consumes the file.
 
 ## Phase 3 — Broaden toward the vision (only if pursuing startup)
 
@@ -179,6 +183,17 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 11a: OSM extraction (standalone data tooling; no app/sim-core/frontend
+  changes). `scripts/osm/extract.mjs` (Node 18+, built-in fetch, zero deps) queries Overpass
+  (overpass-api.de, retry once → kumi mirror; UA/Accept headers) for Monastir center
+  ±0.008°: drivable `highway` ways → road graph (haversine edge lengths, bridge flag,
+  deduped), keeps only the largest connected component; `building` ways → closed [lon,lat]
+  footprint + shoelace centroid + height (OSM `height`, else `building:levels`×3.0, else
+  null), within 800 m, nearest ≤300; `amenity=hospital` nodes/ways → centroids (synthesize
+  up to 2 if OSM has <2). Writes committed `data/monastir.json` (exact importer shape).
+  Verified: 69 buildings (all polygons ≥4 pts; 29 real heights / 40 null), road graph 1092
+  nodes / 1260 edges = single connected component (1092/1092 reachable, 0 dangling), 0
+  bridges (none in bbox), 2 hospitals (1 OSM + 1 synthesized).
 - _2026-07-10_ — Task 10: earthquake trigger + timeline scrubber (frontend only). Rewrote
   `App.jsx`: control panel (magnitude 4–8 slider, depthKm/seed/horizon, click-map epicenter
   with a pulsing marker) POSTs `/api/simulate` and loads the event log. Timeline scrubber

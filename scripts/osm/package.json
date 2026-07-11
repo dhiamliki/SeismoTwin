@@ -1,0 +1,11 @@
+{
+  "name": "seismotwin-osm-extract",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Offline, run-once tool: extract real Monastir geometry from OpenStreetMap (Overpass) into data/monastir.json. The app has no runtime Overpass dependency.",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "extract": "node extract.mjs"
+  }
+}
