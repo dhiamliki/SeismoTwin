@@ -55,6 +55,13 @@ public final class WorldState {
     /** Patients already transferred once (transfer-loop guard for the hospital rule). */
     private final Set<String> transferred = new HashSet<>();
 
+    /** How many ticks a building fire burns before extinguishing. */
+    public static final long BURN_DURATION = 20L;
+    /** Tick each building ignited (present == has ever caught fire); a building ignites once. */
+    private final Map<String, Long> igniteTick = new HashMap<>();
+    /** Buildings whose fire has burned out (guard against re-emitting / re-igniting). */
+    private final Set<String> extinguished = new HashSet<>();
+
     public WorldState(World world, Coord epicenter, double magnitude, double depthKm) {
         this.world = world;
         this.epicenter = epicenter;
@@ -186,5 +193,31 @@ public final class WorldState {
 
     public boolean wasTransferred(String buildingId) {
         return transferred.contains(buildingId);
+    }
+
+    // --- Fire (Task 12a). A building ignites at most once; fires last BURN_DURATION ticks. ---
+
+    /** Ignite a building at {@code tick}; no-op if it has ever ignited before. */
+    public void ignite(String buildingId, long tick) {
+        igniteTick.putIfAbsent(buildingId, tick);
+    }
+
+    /** True once a building has ever caught fire (still burning or already burned out). */
+    public boolean hasIgnited(String buildingId) {
+        return igniteTick.containsKey(buildingId);
+    }
+
+    /** True while a building is actively on fire: ignited and within BURN_DURATION of ignition. */
+    public boolean isBurning(String buildingId, long tick) {
+        Long t = igniteTick.get(buildingId);
+        return t != null && tick >= t && tick - t < BURN_DURATION;
+    }
+
+    public void markExtinguished(String buildingId) {
+        extinguished.add(buildingId);
+    }
+
+    public boolean isExtinguished(String buildingId) {
+        return extinguished.contains(buildingId);
     }
 }

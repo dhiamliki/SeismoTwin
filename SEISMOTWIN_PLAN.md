@@ -152,6 +152,13 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 - [ ] Scenario editor: magnitude, epicenter, + modifiers (night → occupancy, rain → speed/fire)
 - [ ] Scenario save / replay / **compare / export** (falls out of event sourcing)
 - [ ] New tick stages: **utility failures** (power/water) with interdependency; **fire spread**
+  - [x] Fire spread (Task 12a): `FireRule` (sim-core, pure) appended after HospitalRule, spans
+        ticks. `SimEventType.FIRE_STARTED/FIRE_EXTINGUISHED`; WorldState tracks igniteTick +
+        `isBurning`/`hasIgnited`/`markExtinguished`, BURN_DURATION=20. MAJOR/COLLAPSED buildings
+        self-ignite (p × per-type flammability WOOD>BRICK>CONCRETE>STEEL); burning buildings
+        spread to neighbours ≤40 m (proximity × flammability); burn out after BURN_DURATION.
+        Deterministic (id-sorted, seeded RNG only, ignite-once). App/frontend untouched (generic
+        event serialization). No fire trucks / casualty / road effects yet.
 - [ ] Richer citizens: age groups, mobility, evacuation status
 - [ ] Analytics dashboard: casualties, response time, survival rate, hospital capacity
 - [ ] Aftershocks; richer HAZUS fragility set
@@ -213,6 +220,19 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 12a: fire spread as a TickRule (sim-core, pure — fire only; casualties/
+  routing/hospitals/roads untouched). `SimEventType.FIRE_STARTED/FIRE_EXTINGUISHED`. WorldState
+  gains per-building fire state (igniteTick map + extinguished set): `ignite`/`hasIgnited`/
+  `isBurning(id,tick)`/`markExtinguished`/`isExtinguished`, `BURN_DURATION=20`. `FireRule`
+  (engine.rule) appended LAST in the fixed order (after HospitalRule; drawing rng after all
+  other rules so existing draws/logs are unchanged), spans ticks: burn-out → spread → ignition.
+  Ignition: MAJOR/COLLAPSED self-ignite each tick at P_IGNITE(0.55)×flammability (WOOD 1.0 /
+  BRICK 0.5 / CONCRETE 0.2 / STEEL 0.15). Spread: burning buildings ignite non-burning
+  neighbours within 40 m at P_SPREAD(0.6)×proximity-falloff×flammability. Burn-out at
+  igniteTick+BURN_DURATION → FIRE_EXTINGUISHED. Deterministic (id-sorted iteration, sources
+  snapshotted pre-ignition, seeded RNG only, ignite-once guard). 2 tests (determinism +
+  spread/burnout: ≥1 fire, no double ignition, every in-horizon fire extinguishes exactly
+  BURN_DURATION later); 15 total pass. Pure (0 Spring/JPA/JTS); app needs no changes.
 - _2026-07-11_ — Task 11f: cinematic polish (frontend only, App.jsx + App.css; purely additive
   layers — simulation logic / event handling / derive(cursor) contract untouched). (1)
   Epicenter shockwave: a 0×0 MapLibre marker holds a `.shockwave` ring whose scale/opacity are

@@ -17,6 +17,8 @@ public enum SimEventType {
     HOSPITAL_FULL,
     TRANSFER,
     DECEASED,
+    FIRE_STARTED,
+    FIRE_EXTINGUISHED,
     TICK_COMPLETED,
     SIMULATION_ENDED
 }
