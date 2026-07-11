@@ -160,6 +160,9 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
         fetch, no deps) queries Overpass for central Monastir → `data/monastir.json` (routable
         road graph = largest connected component, building footprints + heights, hospitals).
         The app has no runtime Overpass dependency; a later Java importer consumes the file.
+        (Task 11e widened it — bbox ±1.45 km, building radius 1400 m, cap 1200 — for a denser
+        city: 102 buildings, 4540 nodes / 5202 edges (single component), 3 bridges. Building
+        count is OSM-coverage-limited here, not cap-limited.)
   - [x] Buildings as polygons + height (Task 11b): `Building` gains `footprint` (ring) +
         `heightMeters` (centroid kept as the engine anchor — positionOf/damage untouched);
         TownGenerator synthesizes a deterministic rectangle + floors×3 m. app: Flyway V4
@@ -204,6 +207,16 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 11e: denser OSM extraction. `scripts/osm/extract.mjs` limits raised —
+  building radius 800→1400 m and cap 300→1200; also widened the query bbox 0.008°→0.013°
+  (~±1.45 km) so the larger radius actually fetches (otherwise buildings beyond ~0.9 km were
+  never returned). Height logic / road-graph largest-component / hospital handling / output
+  shape all unchanged. Regenerated `data/monastir.json` (same exact shape, validated).
+  Counts old→new: buildings 69→102 (all polygons ≥4 pts, closed), road nodes 1092→4540,
+  edges 1260→5202 (single connected component, 0 dangling), bridges 0→3, hospitals 2→2.
+  Cap (1200) not hit — 102 is all OSM has mapped within 1400 m of center (data-limited, not
+  cap-limited), short of "several hundred". Importer/app/engine/frontend untouched; no reseed
+  done (separate manual step: `docker compose down -v` then boot with city-source=osm).
 - _2026-07-11_ — Task 11d: dark command-center basemap + 3D extruded, damage-colored buildings
   (frontend visual polish only; App.jsx + App.css; simulation logic / event handling /
   derive(cursor) replay contract untouched). Basemap → CARTO dark-matter (no key). Camera:

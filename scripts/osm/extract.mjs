@@ -11,9 +11,9 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const CENTER = { lat: 35.7643, lon: 10.8113 }
-const BBOX_DELTA = 0.008 // ~ ±0.9 km
-const BUILDING_MAX_M = 800
-const BUILDING_MAX_COUNT = 300
+const BBOX_DELTA = 0.013 // ~ ±1.45 km — wide enough to cover the 1400 m building radius
+const BUILDING_MAX_M = 1400
+const BUILDING_MAX_COUNT = 1200
 const LEVEL_HEIGHT_M = 3.0
 
 const DRIVABLE =
