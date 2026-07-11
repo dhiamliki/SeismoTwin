@@ -155,7 +155,7 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 - [ ] Richer citizens: age groups, mobility, evacuation status
 - [ ] Analytics dashboard: casualties, response time, survival rate, hospital capacity
 - [ ] Aftershocks; richer HAZUS fragility set
-- [ ] Import a real small city from OpenStreetMap (buildings + road graph)
+- [x] Import a real small city from OpenStreetMap (buildings + road graph)
   - [x] OSM extraction (Task 11a): `scripts/osm/extract.mjs` (run-once, offline; built-in
         fetch, no deps) queries Overpass for central Monastir → `data/monastir.json` (routable
         road graph = largest connected component, building footprints + heights, hospitals).
@@ -167,6 +167,14 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
         `docker compose down -v`), BuildingEntity/TownSeeder/WorldAssembler carry footprint+
         height, `/api/city` buildings are Polygon features w/ heightMeters. Frontend: fill
         layer (was circles). (3D extrusion deferred to next task.)
+  - [x] OSM import behind toggle (Task 11c): `seismotwin.city-source = osm|procedural`
+        (default osm). `OsmCityImporter` reads `data/monastir.json` (bundled on the classpath
+        at `/osm/monastir.json` via app/pom.xml) → sim-core World: real footprints/centroids/
+        heights + road graph + hospital points, with structural attrs synthesized
+        deterministically (per-id seeded RNG): type (weighted), yearBuilt, floors (from height
+        or random, height↔floors kept consistent), population (floors×area), hospital beds.
+        TownSeeder picks source per toggle; persist/`/api/city`/`/api/simulate`/engine/frontend
+        unchanged. Switching source needs a clean reseed (`docker compose down -v`).
 
 ## Phase 3 — Broaden toward the vision (only if pursuing startup)
 
@@ -190,6 +198,23 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 11c: OSM import of real Monastir behind a `seismotwin.city-source`
+  toggle (`osm` default | `procedural`); all new code in app, sim-core untouched.
+  `OsmCityImporter` reads `data/monastir.json` (bundled on the classpath at
+  `/osm/monastir.json` via an app/pom.xml `<resource>` — robust under spring-boot:run and in
+  the jar, no CWD dependency, no file duplication) and maps it to a sim-core `World`: real
+  footprints/centroids/heights, road nodes/edges (lengths + bridge flags as given), hospital
+  centroids. OSM-absent structural attrs synthesized deterministically from a per-id seeded
+  RNG — BuildingType (weighted 45/30/15/10), yearBuilt 1950–2020, floors (from height else
+  random, height↔floors consistent, null height → floors×3), population (floors×footprint
+  area), hospital beds/icuBeds. `TownSeeder` chooses source per toggle then persists via the
+  existing entity mapping (idempotent). `/api/city`, `/api/simulate`, engine, frontend
+  unchanged. Verified (clean reseed, app on :8090): osm → seeded 69 buildings (real polygons,
+  69/69 heightMeters), 1092 nodes / 1260 edges (matches file, single connected component), 2
+  hospitals w/ synthesized beds; `/api/city` returns real footprints; `/api/simulate`
+  (M6.8/seed42) → 251 events (69 SHAKING, 69 DAMAGE, 7 ROAD_BLOCKED, 20 DISPATCH/ARRIVAL/
+  ADMITTED, 3 UNREACHABLE), runId 667c0855-2936-4aa5-894f-b4e2567528a5. procedural still seeds
+  the 30-building TownGenerator city. Switching source requires `docker compose down -v`.
 - _2026-07-11_ — Task 11b: buildings as footprint polygons + height (sim-core + app +
   frontend). sim-core stays pure: `Building` adds `footprint` (closed ring) + nullable
   `heightMeters`, KEEPS centroid `coord` as the engine anchor (positionOf/damage/routing

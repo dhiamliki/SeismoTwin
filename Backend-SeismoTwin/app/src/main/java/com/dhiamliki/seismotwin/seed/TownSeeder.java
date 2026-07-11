@@ -13,6 +13,7 @@ import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.geom.PrecisionModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,7 +32,12 @@ import com.dhiamliki.seismotwin.sim.world.RoadNode;
 import com.dhiamliki.seismotwin.sim.world.TownGenerator;
 import com.dhiamliki.seismotwin.sim.world.World;
 
-/** Seeds one deterministic town on first boot. Idempotent: does nothing if a city exists. */
+/**
+ * Seeds one city on first boot. Idempotent: does nothing if a city exists. The source is
+ * chosen by {@code seismotwin.city-source} ({@code osm} = real Monastir import, {@code
+ * procedural} = TownGenerator); switching sources requires a clean reseed (docker compose
+ * down -v). Either way it produces a sim-core {@link World} persisted via one entity mapping.
+ */
 @Component
 public class TownSeeder implements CommandLineRunner {
 
@@ -40,10 +46,15 @@ public class TownSeeder implements CommandLineRunner {
     private static final Coord MONASTIR = new Coord(35.7643, 10.8113);
 
     private final CityRepository cities;
+    private final OsmCityImporter osmImporter;
+    private final String citySource;
     private final GeometryFactory gf = new GeometryFactory(new PrecisionModel(), 4326);
 
-    public TownSeeder(CityRepository cities) {
+    public TownSeeder(CityRepository cities, OsmCityImporter osmImporter,
+                      @Value("${seismotwin.city-source:osm}") String citySource) {
         this.cities = cities;
+        this.osmImporter = osmImporter;
+        this.citySource = citySource;
     }
 
     @Override
@@ -54,7 +65,9 @@ public class TownSeeder implements CommandLineRunner {
             return;
         }
 
-        World world = TownGenerator.generate(FIXED_SEED, MONASTIR);
+        boolean procedural = "procedural".equalsIgnoreCase(citySource);
+        World world = procedural ? TownGenerator.generate(FIXED_SEED, MONASTIR) : osmImporter.importWorld();
+        log.info("Seeding from city-source='{}' ({})", citySource, procedural ? "TownGenerator" : "OSM import");
         CityEntity city = new CityEntity(world.cityName());
 
         Map<String, Coord> nodeCoords = new HashMap<>();
