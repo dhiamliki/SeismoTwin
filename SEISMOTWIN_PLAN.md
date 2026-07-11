@@ -184,6 +184,12 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
         gradient) colored by worst-damage-so-far at the cursor (neutral pre-quake → SAFE teal
         → COLLAPSED near-black + shrink to 30%); dark-restyled roads/blocked/hospitals/
         ambulances + popups + legend. derive()/replay contract untouched.
+  - [x] Cinematic polish (Task 11f, frontend, additive): cursor-driven shockwave ring expanding
+        + fading from the epicenter across the first ~5 ticks (re-triggers on scrub-to-t0);
+        toggleable MMI heatmap (MapLibre heatmap layer under buildings/markers, weighted by
+        per-building SHAKING intensity, blue→green→yellow→orange→deep-red, default ON post-sim);
+        post-sim camera tightens onto epicenter + damaged buildings with a "Reset view" control
+        back to whole-city. Legend gains heatmap toggle + epicenter entry. derive() untouched.
 
 ## Phase 3 — Broaden toward the vision (only if pursuing startup)
 
@@ -207,6 +213,21 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 11f: cinematic polish (frontend only, App.jsx + App.css; purely additive
+  layers — simulation logic / event handling / derive(cursor) contract untouched). (1)
+  Epicenter shockwave: a 0×0 MapLibre marker holds a `.shockwave` ring whose scale/opacity are
+  driven from the cursor across the first SHOCK_TICKS(5) ticks, so it expands+fades on play
+  from t0 and re-triggers on scrub-back; the pulsing epicenter marker sits at the last-simulate
+  coord. (2) MMI heatmap: new `shaking` GeoJSON source + `heatmap` layer added under roads/
+  buildings/markers, weighted by per-building SHAKING `intensity` at building centroids,
+  colored blue→green→yellow→orange→deep-red; legend checkbox toggles visibility, default ON
+  after a sim. (3) Tighter framing: `frameAffected` fitBounds to epicenter + damaged-building
+  centroids (pitch 55) after simulate; `computeCityBounds` + a "Reset view" button return to
+  the whole-city tilted view; pre-sim load framing unchanged. Verified: `npm run lint` +
+  `npm run build` clean, `npm run dev` serves 200; SHAKING payload confirmed to carry
+  `intensity` (heatmap weight source). Live browser render not auto-driven (no browser tool;
+  :8080 still holds a pre-Task-9 backend) — run current backend on :8080 (city-source=osm) +
+  `npm run dev` to view.
 - _2026-07-11_ — Task 11e: denser OSM extraction. `scripts/osm/extract.mjs` limits raised —
   building radius 800→1400 m and cap 300→1200; also widened the query bbox 0.008°→0.013°
   (~±1.45 km) so the larger radius actually fetches (otherwise buildings beyond ~0.9 km were

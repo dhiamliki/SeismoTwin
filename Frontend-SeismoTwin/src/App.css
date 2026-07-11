@@ -488,3 +488,60 @@
 .maplibregl-popup-anchor-right .maplibregl-popup-tip {
   border-left-color: #11141c;
 }
+
+/* Shockwave ring — 0×0 wrapper positioned by MapLibre; JS drives transform/opacity from cursor */
+.shockwave {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 3px solid rgba(246, 173, 85, 0.9);
+  box-shadow: 0 0 22px 6px rgba(246, 173, 85, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.3);
+  will-change: transform, opacity;
+}
+
+/* Secondary (ghost) button — pairs with the Simulate button */
+.ghost-btn {
+  flex: none;
+  background: #0d0f15;
+  color: #cbd5e0;
+  border: 1px solid #2a2f3a;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ghost-btn:hover:not(:disabled) {
+  border-color: #f6ad55;
+  color: #fff;
+}
+.ghost-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Legend heatmap toggle + MMI gradient chip */
+.legend-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  cursor: pointer;
+}
+.legend-toggle input {
+  accent-color: #f6ad55;
+}
+.mmi-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #2c7bb6, #00a884, #f7f733, #fdae61, #e34a33, #8b0000);
+}

@@ -14,6 +14,10 @@ const NEUTRAL_BUILDING = '#39414f'
 const DMG3D_COLORS = { 0: '#2c9c8f', 1: '#eab308', 2: '#f97316', 3: '#ef4444', 4: '#0b0e16' }
 const DEFAULT_HEIGHT_M = 9
 
+// Cinematic layers (Task 11f) — all additive; do not affect the derive() replay contract.
+const SHOCK_TICKS = 5 // shockwave ring expands/fades across the first few ticks from t0
+const TILT = { bearing: -20, pitch: 55 } // shared 3D framing angle
+
 const SPEEDS = [
   { label: '1×', v: 4 },
   { label: '2×', v: 8 },
@@ -99,8 +103,12 @@ function App() {
   const capacityRef = useRef({})
   const hospMarkersRef = useRef(new Map())
   const epiMarkerRef = useRef(null)
+  const shockMarkerRef = useRef(null)
+  const shockRingRef = useRef(null)
+  const simEpicenterRef = useRef(MONASTIR)
 
   const [ready, setReady] = useState(false)
+  const [showHeatmap, setShowHeatmap] = useState(true)
   const [epicenter, setEpicenter] = useState(MONASTIR)
   const [magnitude, setMagnitude] = useState(6.8)
   const [depthKm, setDepthKm] = useState(10)
@@ -180,6 +188,31 @@ function App() {
       map.addSource('buildings', { type: 'geojson', data: buildings })
       map.addSource('hospitals', { type: 'geojson', data: hospitals })
       map.addSource('ambulances', { type: 'geojson', data: emptyFC() })
+      map.addSource('shaking', { type: 'geojson', data: emptyFC() })
+
+      // MMI ground-shaking heatmap — added first so it sits UNDER roads/buildings/markers but
+      // over the basemap. Weighted by per-building SHAKING intensity (populated on simulate).
+      map.addLayer({
+        id: 'shaking-heat',
+        type: 'heatmap',
+        source: 'shaking',
+        paint: {
+          'heatmap-weight': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0, 12, 1],
+          'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 10, 1, 16, 3],
+          'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 10, 14, 16, 46],
+          'heatmap-opacity': 0.55,
+          'heatmap-color': [
+            'interpolate', ['linear'], ['heatmap-density'],
+            0, 'rgba(0,0,0,0)',
+            0.1, '#2c7bb6',
+            0.3, '#00a884',
+            0.5, '#f7f733',
+            0.7, '#fdae61',
+            0.9, '#e34a33',
+            1, '#8b0000',
+          ],
+        },
+      })
 
       map.addLayer({
         id: 'roads',
@@ -246,19 +279,10 @@ function App() {
         },
       })
 
-      // Fit the whole town in view.
-      const bounds = new maplibregl.LngLatBounds()
-      for (const fc of [buildings, roads, hospitals]) {
-        for (const f of fc.features) {
-          const g = f.geometry
-          if (g.type === 'Point') bounds.extend(g.coordinates)
-          else if (g.type === 'LineString') g.coordinates.forEach((c) => bounds.extend(c))
-          else if (g.type === 'Polygon') g.coordinates[0].forEach((c) => bounds.extend(c))
-        }
-      }
-      // Dramatic tilted framing so the Monastir cluster fills the frame in 3D.
+      // Dramatic tilted framing so the whole Monastir cluster fills the frame in 3D (pre-sim).
+      const bounds = computeCityBounds(cityRef.current)
       if (!bounds.isEmpty()) {
-        map.fitBounds(bounds, { padding: 30, bearing: -20, pitch: 55, maxZoom: 16.8, duration: 0 })
+        map.fitBounds(bounds, { padding: 30, ...TILT, maxZoom: 16.8, duration: 0 })
       }
 
       // Hospital admitted/capacity markers.
@@ -272,12 +296,21 @@ function App() {
         hospMarkersRef.current.set(f.properties.id, { marker, el })
       }
 
-      // Epicenter marker (draggable via map click).
+      // Epicenter marker (follows the click/last-simulate coord).
       const epi = document.createElement('div')
       epi.className = 'epicenter'
       epiMarkerRef.current = new maplibregl.Marker({ element: epi })
         .setLngLat(MONASTIR)
         .addTo(map)
+
+      // Expanding shockwave ring — a 0×0 wrapper (positioned by MapLibre) holds a ring whose
+      // scale/opacity we drive from the cursor across the first few ticks (see effect below).
+      const shockWrap = document.createElement('div')
+      const shockRing = document.createElement('div')
+      shockRing.className = 'shockwave'
+      shockWrap.appendChild(shockRing)
+      shockMarkerRef.current = new maplibregl.Marker({ element: shockWrap }).setLngLat(MONASTIR).addTo(map)
+      shockRingRef.current = shockRing
 
       // Popups.
       const rows = (obj, keys) =>
@@ -314,6 +347,61 @@ function App() {
   useEffect(() => {
     if (epiMarkerRef.current) epiMarkerRef.current.setLngLat(epicenter)
   }, [epicenter])
+
+  // ---- Toggle the MMI heatmap layer ----
+  useEffect(() => {
+    const map = mapRef.current
+    if (!ready || !map || !map.getLayer('shaking-heat')) return
+    map.setLayoutProperty('shaking-heat', 'visibility', showHeatmap ? 'visible' : 'none')
+  }, [showHeatmap, ready])
+
+  // ---- Cursor-driven shockwave: expands + fades across the first SHOCK_TICKS ticks, so it
+  //      re-triggers whenever the user scrubs back to t0 and plays forward. ----
+  useEffect(() => {
+    const ring = shockRingRef.current
+    if (!ring) return
+    if (events.length > 0 && cursor <= SHOCK_TICKS) {
+      const p = Math.max(0, cursor) / SHOCK_TICKS
+      ring.style.transform = `translate(-50%,-50%) scale(${0.3 + p * 11})`
+      ring.style.opacity = String(0.75 * (1 - p))
+    } else {
+      ring.style.opacity = '0'
+    }
+  }, [cursor, events, ready])
+
+  // Tilted framing helpers (Task 11f). Full-city view is reused by the reset control.
+  function frameCity() {
+    const map = mapRef.current
+    const city = cityRef.current
+    if (!map || !city) return
+    const b = computeCityBounds(city)
+    if (!b.isEmpty()) map.fitBounds(b, { padding: 30, ...TILT, maxZoom: 16.8, duration: 900 })
+  }
+
+  // After a sim, tighten onto the epicenter + damaged buildings so the action fills the frame.
+  function frameAffected(evs, epi) {
+    const map = mapRef.current
+    if (!map) return
+    const b = new maplibregl.LngLatBounds()
+    b.extend(epi)
+    let n = 0
+    for (const e of evs) {
+      const p = e.payload || {}
+      if (e.type === 'DAMAGE' && p.damageState && p.damageState !== 'SAFE') {
+        const c = bldgCoordRef.current[p.buildingId]
+        if (c) {
+          b.extend(c)
+          n += 1
+        }
+      }
+    }
+    if (n === 0) {
+      const d = 0.006 // ~650 m fallback box around the epicenter
+      b.extend([epi[0] - d, epi[1] - d])
+      b.extend([epi[0] + d, epi[1] + d])
+    }
+    map.fitBounds(b, { padding: 90, ...TILT, maxZoom: 17, duration: 1100 })
+  }
 
   // ---- Apply derived state to the map on every cursor/events change ----
   useEffect(() => {
@@ -406,6 +494,28 @@ function App() {
       setHorizon(evs.reduce((m, e) => Math.max(m, e.tick), 0))
       setCursor(0)
       setRunId(data.runId)
+
+      const map = mapRef.current
+      const epi = [epicenter[0], epicenter[1]]
+      simEpicenterRef.current = epi
+      if (shockMarkerRef.current) shockMarkerRef.current.setLngLat(epi)
+      if (map && map.getSource('shaking')) {
+        // MMI heatmap points: per-building SHAKING intensity at the building's centroid.
+        const feats = []
+        for (const e of evs) {
+          if (e.type !== 'SHAKING') continue
+          const c = bldgCoordRef.current[e.payload.buildingId]
+          if (c) {
+            feats.push({
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: c },
+              properties: { intensity: Number(e.payload.intensity) || 0 },
+            })
+          }
+        }
+        map.getSource('shaking').setData({ type: 'FeatureCollection', features: feats })
+      }
+      frameAffected(evs, epi) // tighten the camera onto the affected area
     } catch (err) {
       console.error(err)
       setError(String(err.message || err))
@@ -452,9 +562,14 @@ function App() {
           </label>
         </div>
         <div className="hint">Epicenter: {epicenter[1].toFixed(4)}, {epicenter[0].toFixed(4)} — click the map to move it</div>
-        <button className="sim-btn" onClick={simulate} disabled={loading}>
-          {loading ? 'Simulating…' : '⚡ Simulate'}
-        </button>
+        <div className="row">
+          <button className="sim-btn" onClick={simulate} disabled={loading}>
+            {loading ? 'Simulating…' : '⚡ Simulate'}
+          </button>
+          <button className="ghost-btn" onClick={frameCity} disabled={!ready} title="Zoom out to the whole city">
+            ⤢ Reset view
+          </button>
+        </div>
         {error && <div className="error">{error}</div>}
         {runId && <div className="runid">run {runId.slice(0, 8)}…</div>}
       </div>
@@ -496,7 +611,7 @@ function App() {
         </div>
       </div>
 
-      <Legend />
+      <Legend showHeatmap={showHeatmap} onToggleHeatmap={() => setShowHeatmap((v) => !v)} />
     </>
   )
 }
@@ -519,6 +634,20 @@ function eventDetail(e) {
 
 function emptyFC() {
   return { type: 'FeatureCollection', features: [] }
+}
+
+// Bounds covering every city feature (buildings/roads/hospitals) — the whole-city framing.
+function computeCityBounds(city) {
+  const b = new maplibregl.LngLatBounds()
+  for (const fc of [city.buildings, city.roads, city.hospitals]) {
+    for (const f of fc.features) {
+      const g = f.geometry
+      if (g.type === 'Point') b.extend(g.coordinates)
+      else if (g.type === 'LineString') g.coordinates.forEach((c) => b.extend(c))
+      else if (g.type === 'Polygon') g.coordinates[0].forEach((c) => b.extend(c))
+    }
+  }
+  return b
 }
 
 // Extrusion height for a building: real heightMeters, else floors*3, else a sensible default.
@@ -546,7 +675,7 @@ function representativePoint(geom) {
   return geom.coordinates
 }
 
-function Legend() {
+function Legend({ showHeatmap, onToggleHeatmap }) {
   const swatch = (color, border) => ({
     display: 'inline-block',
     width: 14,
@@ -567,6 +696,12 @@ function Legend() {
       <div style={row}><span style={swatch('#ff5a5a', '2px solid #fff')} />Hospital</div>
       <div style={row}><span style={swatch('#fbbf24', '2px solid #fff7cd')} />Ambulance</div>
       <div style={row}><span style={{ ...swatch('#ff3b3b'), borderRadius: 2, height: 4 }} />Blocked road</div>
+      <div style={row}><span style={swatch('rgba(246,173,85,0.35)', '2px solid #f6ad55')} />Epicenter</div>
+      <label className="legend-toggle">
+        <input type="checkbox" checked={showHeatmap} onChange={onToggleHeatmap} />
+        <span>MMI heatmap</span>
+        <span className="mmi-bar" />
+      </label>
     </div>
   )
 }
