@@ -13,6 +13,7 @@ const DMG_ORDER = { SAFE: 0, MINOR: 1, MODERATE: 2, MAJOR: 3, COLLAPSED: 4 }
 const NEUTRAL_BUILDING = '#39414f'
 const DMG3D_COLORS = { 0: '#2c9c8f', 1: '#eab308', 2: '#f97316', 3: '#ef4444', 4: '#0b0e16' }
 const DEFAULT_HEIGHT_M = 9
+const FIRE_COLOR = '#ff5a1f' // red-hot tint that overrides the damage color while burning
 
 // Cinematic layers (Task 11f) — all additive; do not affect the derive() replay contract.
 const SHOCK_TICKS = 5 // shockwave ring expands/fades across the first few ticks from t0
@@ -32,6 +33,7 @@ function derive(events, cursor, hospitalCoords, buildingCoords) {
   const blocked = new Set()
   const admitted = {}
   const flash = new Set()
+  const burning = new Set()
   const ambulances = []
   let casualties = 0
   const applied = []
@@ -75,6 +77,12 @@ function derive(events, cursor, hospitalCoords, buildingCoords) {
       case 'HOSPITAL_FULL':
         if (Math.floor(cursor) === e.tick) flash.add(p.hospitalId) // brief flash on its tick
         break
+      case 'FIRE_STARTED': // burning until a later FIRE_EXTINGUISHED (both gated by tick<=cursor)
+        burning.add(p.buildingId)
+        break
+      case 'FIRE_EXTINGUISHED':
+        burning.delete(p.buildingId)
+        break
       default:
         break
     }
@@ -87,9 +95,11 @@ function derive(events, cursor, hospitalCoords, buildingCoords) {
     admitted,
     admittedTotal,
     flash,
+    burning,
     ambulances,
     casualties,
     blockedCount: blocked.size,
+    burningCount: burning.size,
     feed: applied.slice(-14).reverse(),
   }
 }
@@ -102,6 +112,7 @@ function App() {
   const bldgCoordRef = useRef({})
   const capacityRef = useRef({})
   const hospMarkersRef = useRef(new Map())
+  const fireMarkersRef = useRef(new Map()) // buildingId -> {marker, el}; created lazily, toggled
   const epiMarkerRef = useRef(null)
   const shockMarkerRef = useRef(null)
   const shockRingRef = useRef(null)
@@ -412,8 +423,12 @@ function App() {
     map.getSource('buildings').setData({
       ...city.buildings,
       features: city.buildings.features.map((f) => {
-        const raw = derived.worstDmg[f.properties.id] // undefined => pre-quake (no DAMAGE yet)
-        const color = raw === undefined ? NEUTRAL_BUILDING : DMG3D_COLORS[raw]
+        const id = f.properties.id
+        const raw = derived.worstDmg[id] // undefined => pre-quake (no DAMAGE yet)
+        // Active fire tints the building red-hot, overriding the damage color; reverts on burnout.
+        const color = derived.burning.has(id)
+          ? FIRE_COLOR
+          : raw === undefined ? NEUTRAL_BUILDING : DMG3D_COLORS[raw]
         const base = baseHeightOf(f.properties)
         const height3d = raw === 4 ? base * 0.3 : base // collapsed reads as rubble
         return { ...f, properties: { ...f.properties, color, height3d } }
@@ -445,6 +460,25 @@ function App() {
     for (const [id, { el }] of hospMarkersRef.current) {
       el.textContent = `${derived.admitted[id] || 0}/${capacityRef.current[id] ?? 0}`
       el.classList.toggle('full', derived.flash.has(id))
+    }
+
+    // Animated fire markers above burning buildings: hide all, then show the currently-burning
+    // set (markers created lazily and kept, so scrubbing back/forward just toggles visibility).
+    for (const { el } of fireMarkersRef.current.values()) el.style.display = 'none'
+    for (const id of derived.burning) {
+      let m = fireMarkersRef.current.get(id)
+      if (!m) {
+        const c = bldgCoordRef.current[id]
+        if (!c) continue
+        const el = document.createElement('div')
+        el.className = 'fire'
+        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -4] })
+          .setLngLat(c)
+          .addTo(map)
+        m = { marker, el }
+        fireMarkersRef.current.set(id, m)
+      }
+      m.el.style.display = 'block'
     }
   }, [derived, ready])
 
@@ -579,6 +613,7 @@ function App() {
         <div className="counters">
           <Counter label="Tick" value={`${Math.floor(cursor)}/${horizon}`} />
           <Counter label="Casualties" value={derived.casualties} tone="bad" />
+          <Counter label="Fires" value={derived.burningCount} tone="fire" />
           <Counter label="Blocked roads" value={derived.blockedCount} tone="warn" />
           <Counter label="Admitted" value={derived.admittedTotal} tone="good" />
         </div>
@@ -693,6 +728,7 @@ function Legend({ showHeatmap, onToggleHeatmap }) {
       {[['Pre-quake', NEUTRAL_BUILDING], ['Safe', DMG3D_COLORS[0]], ['Minor', DMG3D_COLORS[1]], ['Moderate', DMG3D_COLORS[2]], ['Major', DMG3D_COLORS[3]], ['Collapsed', DMG3D_COLORS[4]]].map(([t, c]) => (
         <div key={t} style={row}><span style={swatch(c)} />{t}</div>
       ))}
+      <div style={row}><span style={swatch(FIRE_COLOR, '2px solid #ffd28a')} />On fire</div>
       <div style={row}><span style={swatch('#ff5a5a', '2px solid #fff')} />Hospital</div>
       <div style={row}><span style={swatch('#fbbf24', '2px solid #fff7cd')} />Ambulance</div>
       <div style={row}><span style={{ ...swatch('#ff3b3b'), borderRadius: 2, height: 4 }} />Blocked road</div>

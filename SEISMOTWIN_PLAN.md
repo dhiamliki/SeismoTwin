@@ -159,6 +159,11 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
         spread to neighbours ≤40 m (proximity × flammability); burn out after BURN_DURATION.
         Deterministic (id-sorted, seeded RNG only, ignite-once). App/frontend untouched (generic
         event serialization). No fire trucks / casualty / road effects yet.
+  - [x] Fire visualization (Task 12b, frontend): `derive()` extended with a pure `burning` set
+        (FIRE_STARTED≤cursor minus FIRE_EXTINGUISHED≤cursor); burning buildings tint red-hot
+        (overriding damage color, reverting on burnout) + animated CSS fire-glow markers above
+        them (lazy, toggled per cursor — performant with many fires); "Fires" counter + legend
+        entry. Additive only; damage/road/ambulance/heatmap replay unchanged.
 - [ ] Richer citizens: age groups, mobility, evacuation status
 - [ ] Analytics dashboard: casualties, response time, survival rate, hospital capacity
 - [ ] Aftershocks; richer HAZUS fragility set
@@ -220,6 +225,20 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 12b: fire visualization (frontend only, App.jsx + App.css; additive —
+  simulation logic / derive() contract untouched). Extended `derive()` with a pure `burning`
+  set following the same recompute-from-events pattern as damage: FIRE_STARTED adds, later
+  FIRE_EXTINGUISHED removes (both gated by tick≤cursor), so scrubbing back/forward is correct
+  (verified idempotent). Render: burning buildings' extrusion tints red-hot (#ff5a1f),
+  overriding the damage color while active and reverting on burnout; animated CSS fire-glow
+  markers (radial-gradient + flicker keyframes) sit above burning buildings, created lazily and
+  toggled by display per cursor so many simultaneous fires stay performant (no rAF, GPU-
+  composited). Added a "Fires" counter (currently-burning at cursor) to the stats panel and an
+  "On fire" legend entry. Everything else (damage extrusions, MMI heatmap, epicenter/shockwave,
+  ambulances, hospitals, scrubber, feed) intact and on-theme. Verified: `npm run lint` +
+  `npm run build` clean, `npm run dev` serves 200; burning recompute validated (ignite→spread→
+  extinguish wave, pure/backward-correct). Live browser not auto-driven (no browser tool; :8080
+  holds a pre-Task-9 backend) — run current backend on :8080 (city-source=osm) + `npm run dev`.
 - _2026-07-11_ — Task 12a: fire spread as a TickRule (sim-core, pure — fire only; casualties/
   routing/hospitals/roads untouched). `SimEventType.FIRE_STARTED/FIRE_EXTINGUISHED`. WorldState
   gains per-building fire state (igniteTick map + extinguished set): `ignite`/`hasIgnited`/
