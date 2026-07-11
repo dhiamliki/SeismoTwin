@@ -1,8 +1,11 @@
 package com.dhiamliki.seismotwin.simulation;
 
+import java.util.ArrayList;
 import java.util.List;
 
+import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.Polygon;
 import org.springframework.stereotype.Component;
 
 import com.dhiamliki.seismotwin.persistence.BuildingEntity;
@@ -42,8 +45,21 @@ public class WorldAssembler {
     }
 
     private static Building toBuilding(BuildingEntity b) {
-        return new Building(b.getExtId(), coord(b.getGeom()), b.getType(),
-                b.getYearBuilt(), b.getFloors(), b.getPopulation());
+        return new Building(b.getExtId(), coord(b.getCentroid()), b.getType(),
+                b.getYearBuilt(), b.getFloors(), b.getPopulation(), ring(b.getGeom()), b.getHeightMeters());
+    }
+
+    /** Exterior ring of a footprint polygon as sim-core (lat, lon) coords; empty if none. */
+    private static List<Coord> ring(Polygon p) {
+        if (p == null) {
+            return List.of();
+        }
+        Coordinate[] cs = p.getExteriorRing().getCoordinates();
+        List<Coord> r = new ArrayList<>(cs.length);
+        for (Coordinate c : cs) {
+            r.add(new Coord(c.y, c.x));
+        }
+        return r;
     }
 
     /** PostGIS point stores x=lon, y=lat; sim-core {@link Coord} is (lat, lon). */

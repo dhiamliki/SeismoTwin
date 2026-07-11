@@ -160,6 +160,13 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
         fetch, no deps) queries Overpass for central Monastir → `data/monastir.json` (routable
         road graph = largest connected component, building footprints + heights, hospitals).
         The app has no runtime Overpass dependency; a later Java importer consumes the file.
+  - [x] Buildings as polygons + height (Task 11b): `Building` gains `footprint` (ring) +
+        `heightMeters` (centroid kept as the engine anchor — positionOf/damage untouched);
+        TownGenerator synthesizes a deterministic rectangle + floors×3 m. app: Flyway V4
+        (Point `geom`→`centroid`, new Polygon `geom` + `height_meters`; reseed via
+        `docker compose down -v`), BuildingEntity/TownSeeder/WorldAssembler carry footprint+
+        height, `/api/city` buildings are Polygon features w/ heightMeters. Frontend: fill
+        layer (was circles). (3D extrusion deferred to next task.)
 
 ## Phase 3 — Broaden toward the vision (only if pursuing startup)
 
@@ -183,6 +190,19 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 11b: buildings as footprint polygons + height (sim-core + app +
+  frontend). sim-core stays pure: `Building` adds `footprint` (closed ring) + nullable
+  `heightMeters`, KEEPS centroid `coord` as the engine anchor (positionOf/damage/routing
+  untouched); a 6-arg back-compat constructor keeps all engine tests unchanged. TownGenerator
+  synthesizes a deterministic rectangle (seeded RNG) + floors×3.0 m height. app: Flyway V4
+  renames Point `geom`→`centroid`, adds Polygon `geom` + `height_meters` (nullable, no legacy
+  row conversion — reseed via `docker compose down -v`); BuildingEntity/TownSeeder/
+  WorldAssembler carry footprint+centroid+height; `/api/city` buildings are now Polygon
+  features with heightMeters (roads/hospitals unchanged). Frontend: building circle layer →
+  fill layer (still type-colored, click popup adds Height); polygon fitBounds + centroid
+  anchor for ambulances. Verified: sim-core 13/13 tests pass (determinism intact, 0 Spring/
+  JPA/JTS); `mvnw install` OK; clean reseed → Flyway V4 applies, 30 building Polygon features
+  (5-pt closed rings) all with heightMeters via GET /api/city; frontend lint + build clean.
 - _2026-07-11_ — Task 11a: OSM extraction (standalone data tooling; no app/sim-core/frontend
   changes). `scripts/osm/extract.mjs` (Node 18+, built-in fetch, zero deps) queries Overpass
   (overpass-api.de, retry once → kumi mirror; UA/Accept headers) for Monastir center

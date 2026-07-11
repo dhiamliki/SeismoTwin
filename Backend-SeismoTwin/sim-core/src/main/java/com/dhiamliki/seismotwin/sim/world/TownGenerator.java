@@ -35,7 +35,11 @@ public final class TownGenerator {
             int yearBuilt = 1960 + rng.nextInt(65);           // 1960..2024
             int floors = 1 + rng.nextInt(12);                 // 1..12
             int population = floors * (8 + rng.nextInt(23));   // scaled by floors
-            buildings.add(new Building("b" + i, coord, type, yearBuilt, floors, population));
+            double halfW = 4.0 + rng.nextDouble() * 6.0;       // 4..10 m half-width
+            double halfH = 4.0 + rng.nextDouble() * 6.0;       // 4..10 m half-depth
+            List<Coord> footprint = rectangle(coord, halfW, halfH);
+            double heightMeters = floors * 3.0;
+            buildings.add(new Building("b" + i, coord, type, yearBuilt, floors, population, footprint, heightMeters));
         }
 
         List<RoadNode> nodes = new ArrayList<>(NODE_COUNT);
@@ -86,6 +90,15 @@ public final class TownGenerator {
     private static RoadEdge edge(int id, RoadNode from, RoadNode to, boolean bridge) {
         double length = haversine(from.coord(), to.coord());
         return new RoadEdge("e" + id, from.id(), to.id(), length, bridge);
+    }
+
+    /** Small axis-aligned rectangular footprint around {@code c}, as a closed ring (first==last). */
+    private static List<Coord> rectangle(Coord c, double halfWmeters, double halfHmeters) {
+        double dLat = Math.toDegrees(halfHmeters / EARTH_RADIUS_M);
+        double dLon = Math.toDegrees(halfWmeters / (EARTH_RADIUS_M * Math.cos(Math.toRadians(c.lat()))));
+        double s = c.lat() - dLat, n = c.lat() + dLat, w = c.lon() - dLon, e = c.lon() + dLon;
+        return List.of(
+                new Coord(s, w), new Coord(s, e), new Coord(n, e), new Coord(n, w), new Coord(s, w));
     }
 
     /** Random point within {@code radiusM} of {@code center}, uniform over the disk. */

@@ -3,10 +3,13 @@ package com.dhiamliki.seismotwin.seed;
 import java.util.HashMap;
 import java.util.Map;
 
+import java.util.List;
+
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.geom.PrecisionModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,7 +64,8 @@ public class TownSeeder implements CommandLineRunner {
         }
         for (Building b : world.buildings()) {
             city.getBuildings().add(new BuildingEntity(
-                    city, b.id(), b.type(), b.yearBuilt(), b.floors(), b.population(), point(b.coord())));
+                    city, b.id(), b.type(), b.yearBuilt(), b.floors(), b.population(),
+                    polygon(b.footprint()), point(b.coord()), b.heightMeters()));
         }
         for (RoadEdge e : world.edges()) {
             LineString line = gf.createLineString(new Coordinate[]{
@@ -83,6 +87,18 @@ public class TownSeeder implements CommandLineRunner {
 
     private Point point(Coord c) {
         return gf.createPoint(coordinate(c));
+    }
+
+    /** Build a Polygon from a closed footprint ring (first==last); null if empty. */
+    private Polygon polygon(List<Coord> ring) {
+        if (ring == null || ring.size() < 4) {
+            return null;
+        }
+        Coordinate[] cs = new Coordinate[ring.size()];
+        for (int i = 0; i < ring.size(); i++) {
+            cs[i] = coordinate(ring.get(i));
+        }
+        return gf.createPolygon(cs);
     }
 
     private static Coordinate coordinate(Coord c) {

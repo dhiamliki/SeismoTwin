@@ -170,7 +170,7 @@ function App() {
       }
       cityRef.current = { buildings, roads, hospitals }
 
-      for (const f of buildings.features) bldgCoordRef.current[f.properties.id] = f.geometry.coordinates
+      for (const f of buildings.features) bldgCoordRef.current[f.properties.id] = representativePoint(f.geometry)
       for (const f of hospitals.features) {
         hospCoordRef.current[f.properties.id] = f.geometry.coordinates
         capacityRef.current[f.properties.id] = f.properties.beds
@@ -201,13 +201,12 @@ function App() {
       })
       map.addLayer({
         id: 'buildings',
-        type: 'circle',
+        type: 'fill',
         source: 'buildings',
         paint: {
-          'circle-radius': 6,
-          'circle-color': ['get', 'color'],
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 1.5,
+          'fill-color': ['get', 'color'],
+          'fill-opacity': 0.85,
+          'fill-outline-color': '#ffffff',
         },
       })
       map.addLayer({
@@ -240,6 +239,7 @@ function App() {
           const g = f.geometry
           if (g.type === 'Point') bounds.extend(g.coordinates)
           else if (g.type === 'LineString') g.coordinates.forEach((c) => bounds.extend(c))
+          else if (g.type === 'Polygon') g.coordinates[0].forEach((c) => bounds.extend(c))
         }
       }
       if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 70, maxZoom: 15 })
@@ -271,7 +271,7 @@ function App() {
           .setLngLat(e.lngLat)
           .setHTML(
             `<strong>Building ${p.id}</strong>` +
-              rows(p, [['type', 'Type'], ['yearBuilt', 'Year built'], ['floors', 'Floors'], ['population', 'Population']]),
+              rows(p, [['type', 'Type'], ['yearBuilt', 'Year built'], ['floors', 'Floors'], ['population', 'Population'], ['heightMeters', 'Height (m)']]),
           )
           .addTo(map)
       })
@@ -500,6 +500,24 @@ function eventDetail(e) {
 
 function emptyFC() {
   return { type: 'FeatureCollection', features: [] }
+}
+
+// A single [lon,lat] anchor for a feature (polygon centroid-ish / point as-is) — used as
+// the ambulance destination for a building footprint.
+function representativePoint(geom) {
+  if (geom.type === 'Polygon') {
+    const ring = geom.coordinates[0]
+    let sx = 0
+    let sy = 0
+    let n = 0
+    for (let i = 0; i < ring.length - 1; i++) {
+      sx += ring[i][0]
+      sy += ring[i][1]
+      n += 1
+    }
+    return n ? [sx / n, sy / n] : ring[0]
+  }
+  return geom.coordinates
 }
 
 function Legend() {

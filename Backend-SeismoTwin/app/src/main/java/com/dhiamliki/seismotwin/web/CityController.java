@@ -6,6 +6,7 @@ import java.util.Map;
 
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.Polygon;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -52,7 +53,17 @@ public class CityController {
         props.put("yearBuilt", b.getYearBuilt());
         props.put("floors", b.getFloors());
         props.put("population", b.getPopulation());
-        return GeoJsonFeature.of(pointGeom(b.getGeom()), props);
+        props.put("heightMeters", b.getHeightMeters());
+        return GeoJsonFeature.of(polygonGeom(b.getGeom()), props);
+    }
+
+    private static GeoJsonGeometry polygonGeom(Polygon p) {
+        Coordinate[] cs = p.getExteriorRing().getCoordinates();
+        double[][] ring = new double[cs.length][];
+        for (int i = 0; i < cs.length; i++) {
+            ring[i] = new double[]{cs[i].x, cs[i].y};
+        }
+        return GeoJsonGeometry.polygon(ring);
     }
 
     private GeoJsonFeatureCollection roadsFc() {

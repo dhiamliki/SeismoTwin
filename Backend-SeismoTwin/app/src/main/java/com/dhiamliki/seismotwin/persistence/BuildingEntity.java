@@ -1,6 +1,7 @@
 package com.dhiamliki.seismotwin.persistence;
 
 import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.Polygon;
 
 import com.dhiamliki.seismotwin.sim.world.BuildingType;
 
@@ -44,14 +45,20 @@ public class BuildingEntity {
     @Column(name = "population", nullable = false)
     private int population;
 
-    @Column(name = "geom", columnDefinition = "geometry(Point,4326)", nullable = false)
-    private Point geom;
+    @Column(name = "geom", columnDefinition = "geometry(Polygon,4326)")
+    private Polygon geom;
+
+    @Column(name = "centroid", columnDefinition = "geometry(Point,4326)", nullable = false)
+    private Point centroid;
+
+    @Column(name = "height_meters")
+    private Double heightMeters;
 
     protected BuildingEntity() {
     }
 
     public BuildingEntity(CityEntity city, String extId, BuildingType type, int yearBuilt,
-                          int floors, int population, Point geom) {
+                          int floors, int population, Polygon geom, Point centroid, Double heightMeters) {
         this.city = city;
         this.extId = extId;
         this.type = type;
@@ -59,6 +66,8 @@ public class BuildingEntity {
         this.floors = floors;
         this.population = population;
         this.geom = geom;
+        this.centroid = centroid;
+        this.heightMeters = heightMeters;
     }
 
     public Long getId() {
@@ -89,7 +98,15 @@ public class BuildingEntity {
         return population;
     }
 
-    public Point getGeom() {
+    public Polygon getGeom() {
         return geom;
+    }
+
+    public Point getCentroid() {
+        return centroid;
+    }
+
+    public Double getHeightMeters() {
+        return heightMeters;
     }
 }
