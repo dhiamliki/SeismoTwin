@@ -175,6 +175,10 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
         (Task 11e widened it — bbox ±1.45 km, building radius 1400 m, cap 1200 — for a denser
         city: 102 buildings, 4540 nodes / 5202 edges (single component), 3 bridges. Building
         count is OSM-coverage-limited here, not cap-limited.)
+        (Task 13a parameterized it — `node extract.mjs <name> <lat> <lon> <outFile>`, defaults
+        to Monastir — and added `data/tunis.json` (center 36.8008,10.1817; same radius 1400 m /
+        cap 1200): 901 buildings, 5552 nodes / 6254 edges (single component), 61 bridges,
+        2 hospitals. Identical shape to monastir.json; importer wiring is the next task.)
   - [x] Buildings as polygons + height (Task 11b): `Building` gains `footprint` (ring) +
         `heightMeters` (centroid kept as the engine anchor — positionOf/damage untouched);
         TownGenerator synthesizes a deterministic rectangle + floors×3 m. app: Flyway V4
@@ -225,6 +229,16 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 13a: OSM extraction for Tunis (second city). Parameterized
+  `scripts/osm/extract.mjs` with CLI args `<name> <lat> <lon> <outFile>` (defaults to Monastir
+  → `data/monastir.json`, so existing behavior is unchanged); same pipeline (drivable highway
+  graph → largest connected component; footprint + centroid + height via height/levels×3/null;
+  hospitals; nearest-N cap; radius 1400 m / cap 1200). Ran `node extract.mjs Tunis 36.8008
+  10.1817 tunis.json` → `data/tunis.json` (cityName "Tunis"): 901 buildings (all polygons ≥4
+  pts + closed, 190 real heights / 711 null), 5552 road nodes / 6254 edges (single connected
+  component, 0 dangling), 61 bridges, 2 hospitals. Shape validated identical to monastir.json
+  (top/building/node/edge/hospital keys match); monastir.json untouched (git clean). Importer/
+  app not touched (next task); no reseed.
 - _2026-07-11_ — Task 12b: fire visualization (frontend only, App.jsx + App.css; additive —
   simulation logic / derive() contract untouched). Extended `derive()` with a pure `burning`
   set following the same recompute-from-events pattern as damage: FIRE_STARTED adds, later

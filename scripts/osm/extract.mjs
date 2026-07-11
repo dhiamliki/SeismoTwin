@@ -1,16 +1,25 @@
 // Offline, run-once OSM extraction for SeismoTwin.
 //
-// Queries the Overpass API for central Monastir and writes ONE committed file,
-// data/monastir.json, that a later Java importer consumes. The running app never
-// touches Overpass — this script is the whole online dependency, run by hand.
+// Queries the Overpass API for a city centre and writes ONE committed file under data/ that a
+// later Java importer consumes. The running app never touches Overpass — this script is the
+// whole online dependency, run by hand.
 //
-//   node scripts/osm/extract.mjs   (Node 18+, built-in fetch; no external deps)
+//   node scripts/osm/extract.mjs                                  # default: Monastir
+//   node scripts/osm/extract.mjs Tunis 36.8008 10.1817 tunis.json # <name> <lat> <lon> <outFile>
+//
+// (Node 18+, built-in fetch; no external deps.)
 
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const CENTER = { lat: 35.7643, lon: 10.8113 }
+// City target: CLI args (name lat lon outFile) or the Monastir default (unchanged behaviour).
+const ARGV = process.argv.slice(2)
+const CITY = ARGV.length >= 4
+  ? { name: ARGV[0], lat: parseFloat(ARGV[1]), lon: parseFloat(ARGV[2]), out: ARGV[3] }
+  : { name: 'Monastir', lat: 35.7643, lon: 10.8113, out: 'monastir.json' }
+
+const CENTER = { lat: CITY.lat, lon: CITY.lon }
 const BBOX_DELTA = 0.013 // ~ ±1.45 km — wide enough to cover the 1400 m building radius
 const BUILDING_MAX_M = 1400
 const BUILDING_MAX_COUNT = 1200
@@ -25,7 +34,7 @@ const ENDPOINTS = [
 ]
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const OUT_PATH = resolve(__dirname, '../../data/monastir.json')
+const OUT_PATH = resolve(__dirname, '../../data', CITY.out)
 
 // ---------- geometry helpers ----------
 function haversine(lat1, lon1, lat2, lon2) {
@@ -296,7 +305,7 @@ async function main() {
   const hospitals = hospCentroids.map((c, i) => ({ id: `h${i}`, centroid: c }))
 
   const out = {
-    cityName: 'Monastir',
+    cityName: CITY.name,
     buildings,
     roadNodes,
     roadEdges,
@@ -310,7 +319,7 @@ async function main() {
   const polysOk = buildings.filter((b) => b.footprint.length >= 4).length
   const withHeight = buildings.filter((b) => b.heightMeters != null).length
   const bridges = roadEdges.filter((e) => e.isBridge).length
-  console.log('\n=== data/monastir.json written ===')
+  console.log(`\n=== data/${CITY.out} written (${CITY.name}) ===`)
   console.log(`buildings:        ${buildings.length} (polygons >=4 pts: ${polysOk})`)
   console.log(`  with real height:${withHeight}  |  null height: ${buildings.length - withHeight}`)
   console.log(`road nodes:       ${roadNodes.length}`)
