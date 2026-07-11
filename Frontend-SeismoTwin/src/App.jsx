@@ -5,17 +5,14 @@ import './App.css'
 
 const MONASTIR = [10.8113, 35.7643]
 
-// Building colors by type (undamaged); kept in sync with the legend.
-const TYPE_COLORS = {
-  CONCRETE: '#9e9e9e',
-  STEEL: '#2b6cb0',
-  BRICK: '#c0532b',
-  WOOD: '#2f855a',
-}
-
-// Worst-damage-so-far color ramp. 0 = SAFE keeps the type color; 1..4 escalate.
+// Damage-state ordering used by the replay — part of the derive() contract, do not change.
 const DMG_ORDER = { SAFE: 0, MINOR: 1, MODERATE: 2, MAJOR: 3, COLLAPSED: 4 }
-const DMG_COLORS = { 1: '#f6e05e', 2: '#ed8936', 3: '#e53e3e', 4: '#1a202c' }
+
+// 3D building palette on the dark ops theme. Pre-quake (no DAMAGE event applied yet) = neutral
+// slate so the city reads as a city; then a SAFE→COLLAPSED ramp keyed on worst-damage-so-far.
+const NEUTRAL_BUILDING = '#39414f'
+const DMG3D_COLORS = { 0: '#2c9c8f', 1: '#eab308', 2: '#f97316', 3: '#ef4444', 4: '#0b0e16' }
+const DEFAULT_HEIGHT_M = 9
 
 const SPEEDS = [
   { label: '1×', v: 4 },
@@ -128,12 +125,15 @@ function App() {
   useEffect(() => {
     const map = new maplibregl.Map({
       container: mapContainer.current,
-      style: 'https://demotiles.maplibre.org/style.json',
+      style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
       center: MONASTIR,
       zoom: 13,
+      pitch: 45,
+      bearing: -20,
+      antialias: true,
     })
     mapRef.current = map
-    map.addControl(new maplibregl.NavigationControl(), 'top-right')
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
     map.on('click', (e) => setEpicenter([e.lngLat.lng, e.lngLat.lat]))
 
     map.on('load', async () => {
@@ -151,7 +151,7 @@ function App() {
         ...city.buildings,
         features: city.buildings.features.map((f) => ({
           ...f,
-          properties: { ...f.properties, color: TYPE_COLORS[f.properties.type] || '#000' },
+          properties: { ...f.properties, color: NEUTRAL_BUILDING, height3d: baseHeightOf(f.properties) },
         })),
       }
       const roads = {
@@ -187,8 +187,9 @@ function App() {
         source: 'roads',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': ['case', ['get', 'isBridge'], '#e53e3e', '#6b7280'],
-          'line-width': ['case', ['get', 'isBridge'], 6, 2.5],
+          'line-color': ['case', ['get', 'isBridge'], '#8a94a6', '#3f4652'],
+          'line-width': ['case', ['get', 'isBridge'], 4, 1.4],
+          'line-opacity': 0.9,
         },
       })
       map.addLayer({
@@ -197,16 +198,26 @@ function App() {
         source: 'roads',
         filter: ['==', ['get', 'blocked'], true],
         layout: { 'line-cap': 'butt', 'line-join': 'round' },
-        paint: { 'line-color': '#ff2d2d', 'line-width': 5, 'line-dasharray': [1.5, 1.2] },
+        paint: {
+          'line-color': '#ff3b3b',
+          'line-width': 4,
+          'line-dasharray': [1.5, 1.1],
+          'line-blur': 0.6,
+          'line-opacity': 0.95,
+        },
       })
+      // 3D extruded, damage-colored buildings (color + height3d are set per cursor in the
+      // replay effect below — data-driven so buildings recolor / collapse as the scrub moves).
       map.addLayer({
         id: 'buildings',
-        type: 'fill',
+        type: 'fill-extrusion',
         source: 'buildings',
         paint: {
-          'fill-color': ['get', 'color'],
-          'fill-opacity': 0.85,
-          'fill-outline-color': '#ffffff',
+          'fill-extrusion-color': ['get', 'color'],
+          'fill-extrusion-height': ['get', 'height3d'],
+          'fill-extrusion-base': 0,
+          'fill-extrusion-opacity': 0.92,
+          'fill-extrusion-vertical-gradient': true,
         },
       })
       map.addLayer({
@@ -214,10 +225,12 @@ function App() {
         type: 'circle',
         source: 'hospitals',
         paint: {
-          'circle-radius': ['case', ['get', 'full'], 14, 10],
-          'circle-color': '#ffffff',
-          'circle-stroke-color': ['case', ['get', 'full'], '#f59e0b', '#d00000'],
-          'circle-stroke-width': 4,
+          'circle-radius': ['case', ['get', 'full'], 13, 9],
+          'circle-color': ['case', ['get', 'full'], '#f59e0b', '#ff5a5a'],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2,
+          'circle-blur': 0.2,
+          'circle-opacity': 0.95,
         },
       })
       map.addLayer({
@@ -225,10 +238,11 @@ function App() {
         type: 'circle',
         source: 'ambulances',
         paint: {
-          'circle-radius': 7,
-          'circle-color': '#111827',
-          'circle-stroke-color': '#facc15',
-          'circle-stroke-width': 3,
+          'circle-radius': 6,
+          'circle-color': '#fbbf24',
+          'circle-stroke-color': '#fff7cd',
+          'circle-stroke-width': 2,
+          'circle-blur': 0.15,
         },
       })
 
@@ -242,7 +256,10 @@ function App() {
           else if (g.type === 'Polygon') g.coordinates[0].forEach((c) => bounds.extend(c))
         }
       }
-      if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 70, maxZoom: 15 })
+      // Dramatic tilted framing so the Monastir cluster fills the frame in 3D.
+      if (!bounds.isEmpty()) {
+        map.fitBounds(bounds, { padding: 30, bearing: -20, pitch: 55, maxZoom: 16.8, duration: 0 })
+      }
 
       // Hospital admitted/capacity markers.
       for (const f of hospitals.features) {
@@ -307,9 +324,11 @@ function App() {
     map.getSource('buildings').setData({
       ...city.buildings,
       features: city.buildings.features.map((f) => {
-        const w = derived.worstDmg[f.properties.id] ?? 0
-        const color = w === 0 ? TYPE_COLORS[f.properties.type] || '#000' : DMG_COLORS[w]
-        return { ...f, properties: { ...f.properties, color } }
+        const raw = derived.worstDmg[f.properties.id] // undefined => pre-quake (no DAMAGE yet)
+        const color = raw === undefined ? NEUTRAL_BUILDING : DMG3D_COLORS[raw]
+        const base = baseHeightOf(f.properties)
+        const height3d = raw === 4 ? base * 0.3 : base // collapsed reads as rubble
+        return { ...f, properties: { ...f.properties, color, height3d } }
       }),
     })
     map.getSource('roads').setData({
@@ -502,6 +521,13 @@ function emptyFC() {
   return { type: 'FeatureCollection', features: [] }
 }
 
+// Extrusion height for a building: real heightMeters, else floors*3, else a sensible default.
+function baseHeightOf(props) {
+  if (props.heightMeters != null && props.heightMeters > 0) return props.heightMeters
+  if (props.floors != null && props.floors > 0) return props.floors * 3
+  return DEFAULT_HEIGHT_M
+}
+
 // A single [lon,lat] anchor for a feature (polygon centroid-ish / point as-is) — used as
 // the ambulance destination for a building footprint.
 function representativePoint(geom) {
@@ -535,12 +561,12 @@ function Legend() {
   return (
     <div className="panel legend">
       <div style={{ fontWeight: 600, marginBottom: 6 }}>Damage</div>
-      {[['SAFE', '#2f855a'], ['MINOR', DMG_COLORS[1]], ['MODERATE', DMG_COLORS[2]], ['MAJOR', DMG_COLORS[3]], ['COLLAPSED', DMG_COLORS[4]]].map(([t, c]) => (
+      {[['Pre-quake', NEUTRAL_BUILDING], ['Safe', DMG3D_COLORS[0]], ['Minor', DMG3D_COLORS[1]], ['Moderate', DMG3D_COLORS[2]], ['Major', DMG3D_COLORS[3]], ['Collapsed', DMG3D_COLORS[4]]].map(([t, c]) => (
         <div key={t} style={row}><span style={swatch(c)} />{t}</div>
       ))}
-      <div style={row}><span style={swatch('#fff', '4px solid #d00000')} />Hospital</div>
-      <div style={row}><span style={swatch('#111827', '3px solid #facc15')} />Ambulance</div>
-      <div style={row}><span style={{ ...swatch('#ff2d2d'), borderRadius: 2, height: 4 }} />Blocked road</div>
+      <div style={row}><span style={swatch('#ff5a5a', '2px solid #fff')} />Hospital</div>
+      <div style={row}><span style={swatch('#fbbf24', '2px solid #fff7cd')} />Ambulance</div>
+      <div style={row}><span style={{ ...swatch('#ff3b3b'), borderRadius: 2, height: 4 }} />Blocked road</div>
     </div>
   )
 }

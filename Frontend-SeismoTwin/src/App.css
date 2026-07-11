@@ -447,3 +447,44 @@
   border-color: #f6ad55;
   color: #1a202c;
 }
+
+/* Dark ops popups (override MapLibre's default white) */
+.maplibregl-popup-content {
+  background: #11141c;
+  color: #dfe3ea;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font: 12px/1.5 system-ui, sans-serif;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
+}
+.maplibregl-popup-content strong {
+  color: #fff;
+  display: block;
+  margin-bottom: 4px;
+}
+.maplibregl-popup-content b {
+  color: #aab1c0;
+  font-weight: 600;
+}
+.maplibregl-popup-close-button {
+  color: #8b93a4;
+  font-size: 16px;
+  padding-right: 4px;
+}
+.maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
+  border-bottom-color: #11141c;
+}
+.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
+  border-top-color: #11141c;
+}
+.maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: #11141c;
+}
+.maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: #11141c;
+}

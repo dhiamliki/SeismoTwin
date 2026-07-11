@@ -144,7 +144,7 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ### 10. Demo polish
 - [ ] 2–3 preset scenarios (small/medium/large quake)
-- [ ] Styling pass so the "whoa" reads instantly
+- [~] Styling pass so the "whoa" reads instantly *(Task 11d: dark ops basemap + 3D extruded, damage-colored buildings)*
 - [ ] README GIF / walkthrough
 
 ## Phase 2 — Deepen into a believable product
@@ -175,6 +175,12 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
         or random, height↔floors kept consistent), population (floors×area), hospital beds.
         TownSeeder picks source per toggle; persist/`/api/city`/`/api/simulate`/engine/frontend
         unchanged. Switching source needs a clean reseed (`docker compose down -v`).
+  - [x] 3D + dark ops basemap (Task 11d, frontend polish): CARTO dark-matter basemap, tilted
+        3D camera (pitch 55 / bearing -20, fills the frame) with pitch-visualizing orbit
+        control; buildings → `fill-extrusion` (height = heightMeters→floors×3→9, vertical
+        gradient) colored by worst-damage-so-far at the cursor (neutral pre-quake → SAFE teal
+        → COLLAPSED near-black + shrink to 30%); dark-restyled roads/blocked/hospitals/
+        ambulances + popups + legend. derive()/replay contract untouched.
 
 ## Phase 3 — Broaden toward the vision (only if pursuing startup)
 
@@ -198,6 +204,18 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 11d: dark command-center basemap + 3D extruded, damage-colored buildings
+  (frontend visual polish only; App.jsx + App.css; simulation logic / event handling /
+  derive(cursor) replay contract untouched). Basemap → CARTO dark-matter (no key). Camera:
+  fitBounds then pitch 55 / bearing -20 / maxZoom 16.8 so Monastir fills the frame in 3D;
+  NavigationControl `visualizePitch` + drag/keyboard orbit. Buildings: flat fill →
+  `fill-extrusion` (height = heightMeters → floors×3 → 9, base 0, vertical gradient), colored
+  by worst-damage-so-far at the cursor — neutral slate pre-quake, SAFE teal → MINOR yellow →
+  MODERATE orange → MAJOR red → COLLAPSED near-black (and height shrunk to 30% to read as
+  rubble). Recolor stays data-driven via the existing per-cursor setData (color + height3d
+  props). Roads dim on dark, blocked roads glow red; hospitals/ambulances glowing markers
+  above the extrusions; dark popups + restyled legend (kept the Task-10 dark panels/scrubber/
+  counters/feed). Verified: `npm run lint` + `npm run build` clean, `npm run dev` serves 200.
 - _2026-07-11_ — Task 11c: OSM import of real Monastir behind a `seismotwin.city-source`
   toggle (`osm` default | `procedural`); all new code in app, sim-core untouched.
   `OsmCityImporter` reads `data/monastir.json` (bundled on the classpath at
