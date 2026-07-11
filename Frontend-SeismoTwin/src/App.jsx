@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import {
+  CartesianGrid, Legend as RLegend, Line, LineChart, ReferenceLine,
+  ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts'
 import './App.css'
 
 const MONASTIR = [10.8113, 35.7643]
@@ -12,6 +16,7 @@ const DMG_ORDER = { SAFE: 0, MINOR: 1, MODERATE: 2, MAJOR: 3, COLLAPSED: 4 }
 // slate so the city reads as a city; then a SAFE→COLLAPSED ramp keyed on worst-damage-so-far.
 const NEUTRAL_BUILDING = '#39414f'
 const DMG3D_COLORS = { 0: '#2c9c8f', 1: '#eab308', 2: '#f97316', 3: '#ef4444', 4: '#0b0e16' }
+const DMG_LABELS = ['Safe', 'Minor', 'Moderate', 'Major', 'Collapsed'] // index == DMG level
 const DEFAULT_HEIGHT_M = 9
 const FIRE_COLOR = '#ff5a1f' // red-hot tint that overrides the damage color while burning
 
@@ -104,6 +109,78 @@ function derive(events, cursor, hospitalCoords, buildingCoords) {
   }
 }
 
+// ---- Dashboard panels: pure functions of (events, cursor), same recompute pattern as derive() ----
+// Computed at integer-tick granularity (all these events fire on integer ticks) so panels update
+// once per tick rather than every animation frame.
+function computeDashboard(events, cursor, hospIds) {
+  const worst = {} // buildingId -> worst damage level so far
+  const admitted = {} // hospitalId -> admitted count
+  const alerts = []
+  const alert = (e, kind, text) => alerts.push({ tick: e.tick, kind, text })
+
+  for (const e of events) {
+    if (e.tick > cursor) continue
+    const p = e.payload || {}
+    if (e.type === 'DAMAGE') {
+      const i = DMG_ORDER[p.damageState] ?? 0
+      if (i > (worst[p.buildingId] ?? -1)) worst[p.buildingId] = i
+      if (p.damageState === 'COLLAPSED') alert(e, 'collapse', `Building collapsed — ${p.buildingId}`)
+    } else if (e.type === 'ADMITTED') {
+      admitted[p.hospitalId] = (admitted[p.hospitalId] || 0) + 1
+    } else if (e.type === 'BRIDGE_FAILED') {
+      alert(e, 'bridge', `Bridge failed — ${p.edgeId}`)
+    } else if (e.type === 'HOSPITAL_FULL') {
+      alert(e, 'hospital', `Hospital full — ${p.hospitalId}`)
+    } else if (e.type === 'FIRE_STARTED' && p.cause === 'SPREAD') {
+      alert(e, 'fire', `Fire spreading — ${p.buildingId}`)
+    } else if (e.type === 'DECEASED') {
+      alert(e, 'death', `Casualty reported${p.buildingId ? ` — ${p.buildingId}` : ''}`)
+    }
+  }
+
+  const counts = [0, 0, 0, 0, 0]
+  for (const v of Object.values(worst)) counts[v] += 1
+  const total = Object.keys(worst).length
+  const rows = hospIds.map((h) => {
+    const occ = admitted[h.id] || 0
+    const ratio = h.beds ? occ / h.beds : 0
+    const status = ratio >= 1 ? 'Full' : ratio >= 0.7 ? 'High' : 'Normal'
+    return { id: h.id, occ, beds: h.beds, ratio, status }
+  })
+  return { counts, total, rows, alerts: alerts.slice(-40).reverse() }
+}
+
+// Cumulative time-series across every tick (computed once per run, not per cursor). Admitted /
+// blocked / deceased are cumulative; fires is the active count (start +1, extinguish -1).
+function computeSeries(events, horizon) {
+  const admD = new Array(horizon + 1).fill(0)
+  const blkD = new Array(horizon + 1).fill(0)
+  const decD = new Array(horizon + 1).fill(0)
+  const fireD = new Array(horizon + 1).fill(0)
+  for (const e of events) {
+    const t = e.tick
+    if (t < 0 || t > horizon) continue
+    if (e.type === 'ADMITTED') admD[t] += 1
+    else if (e.type === 'ROAD_BLOCKED' || e.type === 'BRIDGE_FAILED') blkD[t] += 1
+    else if (e.type === 'DECEASED') decD[t] += 1
+    else if (e.type === 'FIRE_STARTED') fireD[t] += 1
+    else if (e.type === 'FIRE_EXTINGUISHED') fireD[t] -= 1
+  }
+  const data = []
+  let adm = 0
+  let blk = 0
+  let dec = 0
+  let fire = 0
+  for (let t = 0; t <= horizon; t += 1) {
+    adm += admD[t]
+    blk += blkD[t]
+    dec += decD[t]
+    fire += fireD[t]
+    data.push({ tick: t, admitted: adm, blocked: blk, deceased: dec, fires: fire })
+  }
+  return data
+}
+
 function App() {
   const mapContainer = useRef(null)
   const mapRef = useRef(null)
@@ -112,6 +189,7 @@ function App() {
   const bldgCoordRef = useRef({})
   const capacityRef = useRef({})
   const hospMarkersRef = useRef(new Map())
+  const hospIdsRef = useRef([]) // [{id, beds}] for the hospital status table
   const fireMarkersRef = useRef(new Map()) // buildingId -> {marker, el}; created lazily, toggled
   const epiMarkerRef = useRef(null)
   const shockMarkerRef = useRef(null)
@@ -120,6 +198,7 @@ function App() {
 
   const [ready, setReady] = useState(false)
   const [showHeatmap, setShowHeatmap] = useState(true)
+  const [dashOpen, setDashOpen] = useState(true)
   const [epicenter, setEpicenter] = useState(MONASTIR)
   const [magnitude, setMagnitude] = useState(6.8)
   const [depthKm, setDepthKm] = useState(10)
@@ -140,6 +219,14 @@ function App() {
     [events, cursor],
   )
 
+  // Dashboard panels update at integer-tick granularity; the time-series is per-run.
+  const floorCursor = Math.floor(cursor)
+  const dashboard = useMemo(
+    () => computeDashboard(events, floorCursor, hospIdsRef.current),
+    [events, floorCursor],
+  )
+  const series = useMemo(() => computeSeries(events, horizon), [events, horizon])
+
   // ---- Map init (once) ----
   useEffect(() => {
     const map = new maplibregl.Map({
@@ -152,7 +239,7 @@ function App() {
       antialias: true,
     })
     mapRef.current = map
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right')
     map.on('click', (e) => setEpicenter([e.lngLat.lng, e.lngLat.lat]))
 
     map.on('load', async () => {
@@ -194,6 +281,7 @@ function App() {
         hospCoordRef.current[f.properties.id] = f.geometry.coordinates
         capacityRef.current[f.properties.id] = f.properties.beds
       }
+      hospIdsRef.current = hospitals.features.map((f) => ({ id: f.properties.id, beds: f.properties.beds }))
 
       map.addSource('roads', { type: 'geojson', data: roads })
       map.addSource('buildings', { type: 'geojson', data: buildings })
@@ -608,26 +696,45 @@ function App() {
         {runId && <div className="runid">run {runId.slice(0, 8)}…</div>}
       </div>
 
-      {/* Counters + live event feed */}
-      <div className="panel stats">
-        <div className="counters">
-          <Counter label="Tick" value={`${Math.floor(cursor)}/${horizon}`} />
-          <Counter label="Casualties" value={derived.casualties} tone="bad" />
-          <Counter label="Fires" value={derived.burningCount} tone="fire" />
-          <Counter label="Blocked roads" value={derived.blockedCount} tone="warn" />
-          <Counter label="Admitted" value={derived.admittedTotal} tone="good" />
+      {/* Command dashboard rail (collapsible) — kept narrow so the map stays the hero. */}
+      {dashOpen ? (
+        <div className="panel dashboard-rail">
+          <div className="rail-head">
+            <span>Command Dashboard</span>
+            <button className="rail-collapse" onClick={() => setDashOpen(false)} title="Collapse dashboard">✕</button>
+          </div>
+
+          <div className="counters">
+            <Counter label="Tick" value={`${Math.floor(cursor)}/${horizon}`} />
+            <Counter label="Casualties" value={derived.casualties} tone="bad" />
+            <Counter label="Fires" value={derived.burningCount} tone="fire" />
+            <Counter label="Blocked roads" value={derived.blockedCount} tone="warn" />
+            <Counter label="Admitted" value={derived.admittedTotal} tone="good" />
+          </div>
+
+          <div className="card">
+            <div className="card-title">Damage distribution</div>
+            <DamageDonut counts={dashboard.counts} total={dashboard.total} />
+          </div>
+
+          <div className="card">
+            <div className="card-title">Hospital status</div>
+            <HospitalTable rows={dashboard.rows} />
+          </div>
+
+          <div className="card">
+            <div className="card-title">Casualties & capacity over time</div>
+            <CapacityGraph data={series} cursorTick={floorCursor} horizon={horizon} />
+          </div>
+
+          <div className="card">
+            <div className="card-title">Live alerts</div>
+            <AlertsFeed alerts={dashboard.alerts} />
+          </div>
         </div>
-        <div className="feed">
-          {derived.feed.length === 0 && <div className="feed-empty">No events yet — run a simulation.</div>}
-          {derived.feed.map((e, i) => (
-            <div className={`ev ev-${e.type}`} key={i}>
-              <span className="ev-t">t{e.tick}</span>
-              <span className="ev-type">{e.type}</span>
-              <span className="ev-d">{eventDetail(e)}</span>
-            </div>
-          ))}
-        </div>
-      </div>
+      ) : (
+        <button className="panel dash-reopen" onClick={() => setDashOpen(true)}>▤ Dashboard</button>
+      )}
 
       {/* Timeline scrubber */}
       <div className="panel scrubber">
@@ -660,11 +767,101 @@ function Counter({ label, value, tone }) {
   )
 }
 
-function eventDetail(e) {
-  const p = e.payload || {}
-  if (p.buildingId && p.hospitalId) return `${p.buildingId}→${p.hospitalId}`
-  if (p.damageState) return `${p.buildingId} ${p.damageState}`
-  return p.buildingId || p.edgeId || p.hospitalId || ''
+// SVG donut of building counts by worst damage state at the cursor (uses the damage palette).
+function DamageDonut({ counts, total }) {
+  const R = 46
+  const SW = 16
+  const C = 2 * Math.PI * R
+  let acc = 0
+  const segs = counts.map((v, i) => {
+    const frac = total ? v / total : 0
+    const seg = { i, v, frac, len: frac * C, off: acc }
+    acc += frac * C
+    return seg
+  }).filter((s) => s.len > 0)
+  return (
+    <div className="donut-wrap">
+      <svg className="donut" viewBox="0 0 120 120" width="120" height="120">
+        <circle cx="60" cy="60" r={R} fill="none" stroke="#20242e" strokeWidth={SW} />
+        {segs.map((s) => (
+          <circle key={s.i} cx="60" cy="60" r={R} fill="none"
+            stroke={DMG3D_COLORS[s.i]} strokeWidth={SW}
+            strokeDasharray={`${s.len} ${C - s.len}`} strokeDashoffset={-s.off}
+            transform="rotate(-90 60 60)" strokeLinecap="butt" />
+        ))}
+        <text x="60" y="55" className="donut-total">{total}</text>
+        <text x="60" y="72" className="donut-sub">buildings</text>
+      </svg>
+      <div className="donut-legend">
+        {counts.map((v, i) => (
+          <div className="dl-row" key={i}>
+            <span className="dl-sw" style={{ background: DMG3D_COLORS[i] }} />
+            <span className="dl-name">{DMG_LABELS[i]}</span>
+            <span className="dl-num">{v}</span>
+            <span className="dl-pct">{total ? Math.round((v / total) * 100) : 0}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function HospitalTable({ rows }) {
+  if (rows.length === 0) return <div className="feed-empty">No hospitals.</div>
+  return (
+    <table className="hosp-table">
+      <thead>
+        <tr><th>Hospital</th><th>Occupancy</th><th>Status</th></tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.id}>
+            <td>{r.id}</td>
+            <td className="num">{r.occ}/{r.beds}</td>
+            <td><span className={`badge badge-${r.status.toLowerCase()}`}>{r.status}</span></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+// Recharts line graph; memoized so it only re-renders when the series or the integer cursor
+// tick changes (not on every playback frame).
+const CapacityGraph = memo(function CapacityGraph({ data, cursorTick, horizon }) {
+  if (data.length === 0) return <div className="feed-empty">Run a simulation to plot metrics.</div>
+  return (
+    <ResponsiveContainer width="100%" height={150}>
+      <LineChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: -18 }}>
+        <CartesianGrid stroke="#252a35" strokeDasharray="3 3" />
+        <XAxis dataKey="tick" stroke="#7f8798" tick={{ fontSize: 10 }} domain={[0, horizon]}
+          type="number" tickCount={6} />
+        <YAxis stroke="#7f8798" tick={{ fontSize: 10 }} allowDecimals={false} width={34} />
+        <Tooltip contentStyle={{ background: '#11141c', border: '1px solid #2a2f3a', borderRadius: 8, fontSize: 12 }}
+          labelStyle={{ color: '#cbd5e0' }} labelFormatter={(t) => `t ${t}`} />
+        <RLegend wrapperStyle={{ fontSize: 10 }} />
+        <ReferenceLine x={cursorTick} stroke="#f6ad55" strokeWidth={1.5} />
+        <Line type="monotone" dataKey="admitted" name="Admitted" stroke="#68d391" dot={false} isAnimationActive={false} strokeWidth={1.6} />
+        <Line type="monotone" dataKey="blocked" name="Blocked" stroke="#f6ad55" dot={false} isAnimationActive={false} strokeWidth={1.6} />
+        <Line type="monotone" dataKey="fires" name="Active fires" stroke="#ff5a1f" dot={false} isAnimationActive={false} strokeWidth={1.6} />
+        <Line type="monotone" dataKey="deceased" name="Deceased" stroke="#fc8181" dot={false} isAnimationActive={false} strokeWidth={1.6} />
+      </LineChart>
+    </ResponsiveContainer>
+  )
+})
+
+function AlertsFeed({ alerts }) {
+  if (alerts.length === 0) return <div className="feed-empty">No alerts yet — run a simulation.</div>
+  return (
+    <div className="alerts">
+      {alerts.map((a, i) => (
+        <div className={`alert alert-${a.kind}`} key={i}>
+          <span className="alert-t">t{a.tick}</span>
+          <span className="alert-text">{a.text}</span>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function emptyFC() {

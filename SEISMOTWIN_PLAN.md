@@ -165,7 +165,13 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
         them (lazy, toggled per cursor — performant with many fires); "Fires" counter + legend
         entry. Additive only; damage/road/ambulance/heatmap replay unchanged.
 - [ ] Richer citizens: age groups, mobility, evacuation status
-- [ ] Analytics dashboard: casualties, response time, survival rate, hospital capacity
+- [~] Analytics dashboard: casualties, response time, survival rate, hospital capacity
+  - [x] Dashboard panels (Task 14, frontend): collapsible right rail with a damage-distribution
+        donut, hospital status table (occupancy/beds + Normal/High/Full), a recharts casualty/
+        capacity line graph (admitted/blocked/active-fires/deceased over ticks with a moving
+        cursor reference line), and a live alerts feed (collapse/bridge/hospital-full/spread/
+        casualty). All pure functions of the cursor (computeDashboard/computeSeries), same
+        recompute pattern as the replay; added recharts dep. derive() contract unchanged.
 - [ ] Aftershocks; richer HAZUS fragility set
 - [x] Import a real small city from OpenStreetMap (buildings + road graph)
   - [x] OSM extraction (Task 11a): `scripts/osm/extract.mjs` (run-once, offline; built-in
@@ -233,6 +239,21 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 14: dashboard panels (frontend only, App.jsx + App.css; additive —
+  simulation logic / derive() contract untouched). Added recharts dep. New collapsible right
+  rail (map stays hero; nav control moved to bottom-right, existing small counters relocated
+  into the rail) with 4 panels, all pure functions of the cursor via two module fns:
+  `computeDashboard(events, floor(cursor), hospIds)` (one O(events) pass at integer-tick
+  granularity → donut counts, hospital rows, alerts) and `computeSeries(events, horizon)`
+  (per-run cumulative series). Panels: (1) SVG damage donut by worst-damage-so-far (damage
+  palette, counts + %); (2) hospital status table occupancy/beds + Normal/High/Full badge by
+  load ratio; (3) recharts line graph admitted/blocked/active-fires/deceased over ticks with a
+  moving cursor ReferenceLine (memoized, animation off); (4) live alerts feed
+  (collapse/bridge/hospital-full/fire-spread/casualty, newest first). Verified: lint + build
+  clean, dev serves 200; computations validated on the cached Tunis M7.0 log — donut sums to
+  901 buildings, hospitals h0 167/167(Full)/h1 60/278, admitted 227 monotonic, active fires
+  peak 600→36. Everything else (map/extrusions/heatmap/epicenter/shockwave/fires/ambulances/
+  scrubber/speed/counters) intact.
 - _2026-07-11_ — Task 13b: selectable import city (app only; sim-core untouched). Added
   `seismotwin.city-name = tunis | monastir` (default tunis), used only when city-source=osm;
   `OsmCityImporter` now resolves `/osm/<city-name>.json` (constructor `@Value`), all

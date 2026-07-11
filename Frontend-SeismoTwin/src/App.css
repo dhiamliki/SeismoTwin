@@ -567,3 +567,173 @@
   border-radius: 4px;
   background: linear-gradient(90deg, #2c7bb6, #00a884, #f7f733, #fdae61, #e34a33, #8b0000);
 }
+
+/* ===== Command dashboard rail (Task 14) ===== */
+.dashboard-rail {
+  top: 12px;
+  right: 12px;
+  bottom: 84px; /* clear the scrubber */
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding: 12px;
+}
+.rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.3px;
+  color: #fff;
+}
+.rail-collapse {
+  background: transparent;
+  border: none;
+  color: #8b93a4;
+  font-size: 14px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.rail-collapse:hover {
+  color: #fff;
+}
+.dash-reopen {
+  top: 12px;
+  right: 12px;
+  cursor: pointer;
+  color: #cbd5e0;
+  font: 600 12px system-ui, sans-serif;
+  padding: 8px 12px;
+}
+.dash-reopen:hover {
+  color: #fff;
+}
+.card {
+  background: #0d0f15;
+  border: 1px solid #1f2430;
+  border-radius: 8px;
+  padding: 10px;
+}
+.card-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: #8b93a4;
+  margin-bottom: 8px;
+}
+
+/* Donut */
+.donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.donut {
+  flex: none;
+}
+.donut-total {
+  fill: #fff;
+  font: 700 20px system-ui, sans-serif;
+  text-anchor: middle;
+}
+.donut-sub {
+  fill: #7f8798;
+  font: 400 9px system-ui, sans-serif;
+  text-anchor: middle;
+}
+.donut-legend {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+}
+.dl-row {
+  display: grid;
+  grid-template-columns: 12px 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+  color: #cbd5e0;
+}
+.dl-sw {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.dl-num {
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+.dl-pct {
+  font-variant-numeric: tabular-nums;
+  color: #7f8798;
+  min-width: 30px;
+  text-align: right;
+}
+
+/* Hospital table */
+.hosp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.hosp-table th {
+  text-align: left;
+  color: #7f8798;
+  font-weight: 600;
+  padding: 2px 4px;
+  border-bottom: 1px solid #1f2430;
+}
+.hosp-table td {
+  padding: 4px;
+  color: #dfe3ea;
+  border-bottom: 1px solid #161a22;
+}
+.hosp-table td.num {
+  font-variant-numeric: tabular-nums;
+}
+.badge {
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.badge-normal { background: rgba(104, 211, 145, 0.16); color: #68d391; }
+.badge-high { background: rgba(246, 173, 85, 0.18); color: #f6ad55; }
+.badge-full { background: rgba(252, 129, 129, 0.18); color: #fc8181; }
+
+/* Alerts */
+.alerts {
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.alert {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 11px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #11141c;
+  border-left: 3px solid #4a5568;
+}
+.alert-t {
+  color: #7f8798;
+  font-family: var(--mono);
+}
+.alert-text {
+  color: #cbd5e0;
+}
+.alert-collapse { border-left-color: #0b0e16; }
+.alert-bridge { border-left-color: #ff3b3b; }
+.alert-hospital { border-left-color: #f6ad55; }
+.alert-fire { border-left-color: #ff5a1f; }
+.alert-death { border-left-color: #fc8181; }
