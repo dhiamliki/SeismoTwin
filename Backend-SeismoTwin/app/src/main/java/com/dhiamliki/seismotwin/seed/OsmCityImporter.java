@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -19,9 +20,10 @@ import com.dhiamliki.seismotwin.sim.world.RoadNode;
 import com.dhiamliki.seismotwin.sim.world.World;
 
 /**
- * Imports the committed OSM extract ({@code data/monastir.json}, bundled on the classpath at
- * {@code /osm/monastir.json} — see app/pom.xml) into a pure sim-core {@link World}, identical
- * in shape to what {@code TownGenerator} yields so the rest of the pipeline is unchanged.
+ * Imports a committed OSM extract (bundled on the classpath at {@code /osm/<city-name>.json} —
+ * see app/pom.xml, which bundles all {@code data/*.json}) into a pure sim-core {@link World},
+ * identical in shape to what {@code TownGenerator} yields so the rest of the pipeline is
+ * unchanged. Which file is loaded is chosen by {@code seismotwin.city-name} (tunis | monastir).
  *
  * <p>OSM gives real geometry (footprints, centroids, heights, road graph, hospital points) but
  * not structural attributes. Those are synthesized <b>deterministically</b>: each element seeds
@@ -30,22 +32,26 @@ import com.dhiamliki.seismotwin.sim.world.World;
 @Component
 public class OsmCityImporter {
 
-    private static final String RESOURCE = "/osm/monastir.json";
     private static final long SEED_BASE = 42L;
     private static final double FLOOR_HEIGHT_M = 3.0;
 
     private final ObjectMapper mapper = new ObjectMapper();
+    private final String resource;
+
+    public OsmCityImporter(@Value("${seismotwin.city-name:tunis}") String cityName) {
+        this.resource = "/osm/" + cityName.trim().toLowerCase() + ".json";
+    }
 
     public World importWorld() {
         JsonNode root;
-        try (InputStream in = getClass().getResourceAsStream(RESOURCE)) {
+        try (InputStream in = getClass().getResourceAsStream(resource)) {
             if (in == null) {
-                throw new IllegalStateException("Missing classpath resource " + RESOURCE
-                        + " (regenerate with scripts/osm/extract.mjs and rebuild)");
+                throw new IllegalStateException("Missing classpath resource " + resource
+                        + " (check seismotwin.city-name; regenerate with scripts/osm/extract.mjs and rebuild)");
             }
             root = mapper.readTree(in);
         } catch (IOException e) {
-            throw new IllegalStateException("Failed to read " + RESOURCE, e);
+            throw new IllegalStateException("Failed to read " + resource, e);
         }
 
         String cityName = root.path("cityName").asText("Monastir");

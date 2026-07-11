@@ -66,14 +66,14 @@
             <resource>
                 <directory>src/main/resources</directory>
             </resource>
-            <!-- Bundle the committed OSM extract (repo-root/data) onto the classpath at
-                 /osm/monastir.json so the importer works under spring-boot:run and in the jar,
-                 independent of the working directory. Regenerate the file with scripts/osm. -->
+            <!-- Bundle the committed OSM extracts (repo-root/data/*.json) onto the classpath at
+                 /osm/*.json so the importer works under spring-boot:run and in the jar,
+                 independent of the working directory. Regenerate the files with scripts/osm. -->
             <resource>
                 <directory>${project.basedir}/../../data</directory>
                 <targetPath>osm</targetPath>
                 <includes>
-                    <include>monastir.json</include>
+                    <include>*.json</include>
                 </includes>
             </resource>
         </resources>

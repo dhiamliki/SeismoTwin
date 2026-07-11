@@ -179,6 +179,10 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
         to Monastir — and added `data/tunis.json` (center 36.8008,10.1817; same radius 1400 m /
         cap 1200): 901 buildings, 5552 nodes / 6254 edges (single component), 61 bridges,
         2 hospitals. Identical shape to monastir.json; importer wiring is the next task.)
+        (Task 13b made the import city selectable: `seismotwin.city-name = tunis | monastir`
+        (default tunis) picks `/osm/<name>.json`; pom bundles all `data/*.json`. Verified both
+        seed cleanly — Tunis 901 buildings / 5552 nodes / 6254 edges (17 BRIDGE_FAILED in a
+        M7.0 run), Monastir 102 / 4540 / 5202. Switching city needs a clean reseed.)
   - [x] Buildings as polygons + height (Task 11b): `Building` gains `footprint` (ring) +
         `heightMeters` (centroid kept as the engine anchor — positionOf/damage untouched);
         TownGenerator synthesizes a deterministic rectangle + floors×3 m. app: Flyway V4
@@ -229,6 +233,16 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-11_ — Task 13b: selectable import city (app only; sim-core untouched). Added
+  `seismotwin.city-name = tunis | monastir` (default tunis), used only when city-source=osm;
+  `OsmCityImporter` now resolves `/osm/<city-name>.json` (constructor `@Value`), all
+  mapping/synthesis logic unchanged. app/pom.xml bundles all `data/*.json` (was monastir.json
+  only) so both extracts are on the classpath. TownSeeder logic unchanged (idempotent).
+  `/api/city`, `/api/simulate`, engine, frontend untouched. Verified (clean reseed each, app
+  on :8090): tunis → seeds 901 buildings (all Polygon w/ heightMeters), 5552 nodes / 6254 edges
+  (single component), 2 hospitals; `/api/city` returns Tunis footprints; `/api/simulate` M7.0
+  → 4359 events incl. 17 BRIDGE_FAILED (runId fc05e838-3b64-4ee3-945f-9e47935f78d2). monastir
+  override → 102 / 4540 / 5202. Switching city requires `docker compose down -v`.
 - _2026-07-11_ — Task 13a: OSM extraction for Tunis (second city). Parameterized
   `scripts/osm/extract.mjs` with CLI args `<name> <lat> <lon> <outFile>` (defaults to Monastir
   → `data/monastir.json`, so existing behavior is unchanged); same pipeline (drivable highway

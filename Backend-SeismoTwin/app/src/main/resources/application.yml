@@ -17,7 +17,10 @@ server:
   port: 8080
 
 seismotwin:
-  # City data source for the one-time seed: `osm` imports the real Monastir extract
-  # (data/monastir.json) or `procedural` uses the built-in TownGenerator.
-  # Switching sources changes the city -> requires a clean reseed (docker compose down -v).
+  # City data source for the one-time seed: `osm` imports a real OSM extract, or `procedural`
+  # uses the built-in TownGenerator.
+  # Switching source or city changes the seed -> requires a clean reseed (docker compose down -v).
   city-source: osm
+  # Which OSM extract to import when city-source=osm: `tunis` (data/tunis.json, denser) or
+  # `monastir` (data/monastir.json). Ignored for the procedural source.
+  city-name: tunis
