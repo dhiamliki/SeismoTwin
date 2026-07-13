@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import {
@@ -9,7 +9,7 @@ import './App.css'
 
 const MONASTIR = [10.8113, 35.7643]
 
-// Damage-state ordering used by the replay — part of the derive() contract, do not change.
+// Damage-state ordering used by the replay — part of the replay contract, do not change.
 const DMG_ORDER = { SAFE: 0, MINOR: 1, MODERATE: 2, MAJOR: 3, COLLAPSED: 4 }
 
 // 3D building palette on the dark ops theme. Pre-quake (no DAMAGE event applied yet) = neutral
@@ -20,7 +20,7 @@ const DMG_LABELS = ['Safe', 'Minor', 'Moderate', 'Major', 'Collapsed'] // index 
 const DEFAULT_HEIGHT_M = 9
 const FIRE_COLOR = '#ff5a1f' // red-hot tint that overrides the damage color while burning
 
-// Cinematic layers (Task 11f) — all additive; do not affect the derive() replay contract.
+// Cinematic layers (Task 11f) — all additive; do not affect the replay contract.
 const SHOCK_TICKS = 5 // shockwave ring expands/fades across the first few ticks from t0
 const TILT = { bearing: -20, pitch: 55 } // shared 3D framing angle
 
@@ -31,123 +31,185 @@ const SPEEDS = [
   { label: '8×', v: 32 },
 ]
 
-// ---- Pure replay: derive cumulative map state for a given (float) cursor ----
-// Every field is recomputed from scratch each call, so scrubbing backward is correct.
-function derive(events, cursor, hospitalCoords, buildingCoords) {
-  const worstDmg = {}
-  const blocked = new Set()
-  const admitted = {}
-  const flash = new Set()
-  const burning = new Set()
-  const ambulances = []
-  let casualties = 0
-  const applied = []
+// Feature-state paint helpers: dmg = -1 (pre-quake) | 0..4, burning = bool. All replay colors
+// are resolved in the GPU paint expressions, so per-cursor updates are setFeatureState diffs
+// instead of GeoJSON rebuilds.
+const DMG_STATE = ['coalesce', ['feature-state', 'dmg'], -1]
+const BURNING_STATE = ['boolean', ['feature-state', 'burning'], false]
+const FIRE_GLOW_R = 11
+const FIRE_CORE_R = 4
 
+// Dashboard panels re-render at most this often during playback (scrub/pause = immediate).
+const DASH_INTERVAL_MS = 250
+
+// ---- Replay cache: per-tick snapshots built ONCE per run (Task 15a) ----
+// One forward pass over the event log; snapshot[t] is produced from snapshot[t-1] by applying
+// only tick t's events. Structures are shared between ticks when unchanged (copy-on-write), so
+// the cache stays compact and scrubbing to any tick — forward or backward — is an O(1) lookup.
+// Semantics are identical to the old per-frame derive()/computeDashboard() rescans.
+const EMPTY_SET = new Set()
+const EMPTY_SNAP = {
+  worstDmg: new Map(), counts: [0, 0, 0, 0, 0], dmgTotal: 0,
+  blocked: new Set(), admitted: new Map(), admittedTotal: 0,
+  burning: new Set(), dispatches: [], casualties: 0, flash: EMPTY_SET, alertsLen: 0,
+}
+const EMPTY_CACHE = { snaps: [EMPTY_SNAP], alerts: [], horizon: 0 }
+
+function buildReplayCache(events, hospitalCoords, buildingCoords) {
+  if (!events.length) return EMPTY_CACHE
+  let horizon = 0
+  for (const e of events) if (e.tick > horizon) horizon = e.tick
+  // Bucket by tick (the engine log is tick-ordered; bucketing preserves intra-tick order).
+  const byTick = new Array(horizon + 1)
   for (const e of events) {
-    const p = e.payload || {}
+    const t = e.tick
+    if (t < 0 || t > horizon) continue
+    if (byTick[t]) byTick[t].push(e)
+    else byTick[t] = [e]
+  }
 
-    // Ambulances animate from dispatch tick to etaTick, even while eta > cursor.
-    if (e.type === 'DISPATCH' && e.tick <= cursor) {
-      const eta = Number(p.etaTick)
-      const from = hospitalCoords[p.hospitalId]
-      const to = buildingCoords[p.buildingId]
-      if (from && to && cursor <= eta) {
-        const span = Math.max(1e-6, eta - e.tick)
-        const f = Math.min(1, Math.max(0, (cursor - e.tick) / span))
-        ambulances.push({
-          lon: from[0] + (to[0] - from[0]) * f,
-          lat: from[1] + (to[1] - from[1]) * f,
-        })
+  const alerts = [] // cumulative, tick-ordered; snapshots index into it via alertsLen
+  const snaps = new Array(horizon + 1)
+  let worstDmg = new Map() // buildingId -> worst damage level so far
+  let counts = [0, 0, 0, 0, 0] // building count per damage level (mirrors worstDmg)
+  let blocked = new Set()
+  let admitted = new Map() // hospitalId -> admitted count
+  let admittedTotal = 0
+  let burning = new Set()
+  let dispatches = [] // active ambulance runs: {tick, eta, from, to}
+  let casualties = 0
+
+  for (let t = 0; t <= horizon; t += 1) {
+    let dmgCopied = false
+    let blockedCopied = false
+    let admittedCopied = false
+    let burnCopied = false
+    let dispCopied = false
+    let flash = EMPTY_SET // HOSPITAL_FULL flashes only on its exact tick
+
+    if (dispatches.length && dispatches.some((d) => d.eta < t)) {
+      dispatches = dispatches.filter((d) => d.eta >= t)
+      dispCopied = true
+    }
+
+    for (const e of byTick[t] || []) {
+      const p = e.payload || {}
+      switch (e.type) {
+        case 'DAMAGE': {
+          const i = DMG_ORDER[p.damageState] ?? 0
+          const prev = worstDmg.get(p.buildingId)
+          if (prev === undefined || i > prev) {
+            if (!dmgCopied) {
+              worstDmg = new Map(worstDmg)
+              counts = counts.slice()
+              dmgCopied = true
+            }
+            worstDmg.set(p.buildingId, i)
+            if (prev !== undefined) counts[prev] -= 1
+            counts[i] += 1
+          }
+          if (p.damageState === 'COLLAPSED') alerts.push({ tick: t, kind: 'collapse', text: `Building collapsed — ${p.buildingId}` })
+          break
+        }
+        case 'ROAD_BLOCKED':
+        case 'BRIDGE_FAILED':
+          if (e.type === 'BRIDGE_FAILED') alerts.push({ tick: t, kind: 'bridge', text: `Bridge failed — ${p.edgeId}` })
+          if (p.edgeId != null && !blocked.has(p.edgeId)) {
+            if (!blockedCopied) {
+              blocked = new Set(blocked)
+              blockedCopied = true
+            }
+            blocked.add(p.edgeId)
+          }
+          break
+        case 'ADMITTED':
+          if (!admittedCopied) {
+            admitted = new Map(admitted)
+            admittedCopied = true
+          }
+          admitted.set(p.hospitalId, (admitted.get(p.hospitalId) || 0) + 1)
+          admittedTotal += 1
+          break
+        case 'DECEASED':
+          casualties += 1
+          alerts.push({ tick: t, kind: 'death', text: `Casualty reported${p.buildingId ? ` — ${p.buildingId}` : ''}` })
+          break
+        case 'HOSPITAL_FULL':
+          alerts.push({ tick: t, kind: 'hospital', text: `Hospital full — ${p.hospitalId}` })
+          if (flash === EMPTY_SET) flash = new Set()
+          flash.add(p.hospitalId)
+          break
+        case 'FIRE_STARTED':
+          if (p.cause === 'SPREAD') alerts.push({ tick: t, kind: 'fire', text: `Fire spreading — ${p.buildingId}` })
+          if (!burning.has(p.buildingId)) {
+            if (!burnCopied) {
+              burning = new Set(burning)
+              burnCopied = true
+            }
+            burning.add(p.buildingId)
+          }
+          break
+        case 'FIRE_EXTINGUISHED':
+          if (burning.has(p.buildingId)) {
+            if (!burnCopied) {
+              burning = new Set(burning)
+              burnCopied = true
+            }
+            burning.delete(p.buildingId)
+          }
+          break
+        case 'DISPATCH': {
+          const eta = Number(p.etaTick)
+          const from = hospitalCoords[p.hospitalId]
+          const to = buildingCoords[p.buildingId]
+          if (from && to && Number.isFinite(eta) && eta >= t) {
+            if (!dispCopied) {
+              dispatches = dispatches.slice()
+              dispCopied = true
+            }
+            dispatches.push({ tick: t, eta, from, to })
+          }
+          break
+        }
+        default:
+          break
       }
     }
 
-    if (e.tick > cursor) continue
-    applied.push(e)
-    switch (e.type) {
-      case 'DAMAGE': {
-        const i = DMG_ORDER[p.damageState] ?? 0
-        if (i > (worstDmg[p.buildingId] ?? -1)) worstDmg[p.buildingId] = i
-        break
-      }
-      case 'ROAD_BLOCKED':
-      case 'BRIDGE_FAILED':
-        if (p.edgeId != null) blocked.add(p.edgeId)
-        break
-      case 'ADMITTED':
-        admitted[p.hospitalId] = (admitted[p.hospitalId] || 0) + 1
-        break
-      case 'DECEASED':
-        casualties += 1
-        break
-      case 'HOSPITAL_FULL':
-        if (Math.floor(cursor) === e.tick) flash.add(p.hospitalId) // brief flash on its tick
-        break
-      case 'FIRE_STARTED': // burning until a later FIRE_EXTINGUISHED (both gated by tick<=cursor)
-        burning.add(p.buildingId)
-        break
-      case 'FIRE_EXTINGUISHED':
-        burning.delete(p.buildingId)
-        break
-      default:
-        break
+    snaps[t] = {
+      worstDmg, counts, dmgTotal: worstDmg.size,
+      blocked, admitted, admittedTotal,
+      burning, dispatches, casualties, flash,
+      alertsLen: alerts.length,
     }
   }
-
-  const admittedTotal = Object.values(admitted).reduce((a, b) => a + b, 0)
-  return {
-    worstDmg,
-    blocked,
-    admitted,
-    admittedTotal,
-    flash,
-    burning,
-    ambulances,
-    casualties,
-    blockedCount: blocked.size,
-    burningCount: burning.size,
-    feed: applied.slice(-14).reverse(),
-  }
+  return { snaps, alerts, horizon }
 }
 
-// ---- Dashboard panels: pure functions of (events, cursor), same recompute pattern as derive() ----
-// Computed at integer-tick granularity (all these events fire on integer ticks) so panels update
-// once per tick rather than every animation frame.
-function computeDashboard(events, cursor, hospIds) {
-  const worst = {} // buildingId -> worst damage level so far
-  const admitted = {} // hospitalId -> admitted count
-  const alerts = []
-  const alert = (e, kind, text) => alerts.push({ tick: e.tick, kind, text })
-
-  for (const e of events) {
-    if (e.tick > cursor) continue
-    const p = e.payload || {}
-    if (e.type === 'DAMAGE') {
-      const i = DMG_ORDER[p.damageState] ?? 0
-      if (i > (worst[p.buildingId] ?? -1)) worst[p.buildingId] = i
-      if (p.damageState === 'COLLAPSED') alert(e, 'collapse', `Building collapsed — ${p.buildingId}`)
-    } else if (e.type === 'ADMITTED') {
-      admitted[p.hospitalId] = (admitted[p.hospitalId] || 0) + 1
-    } else if (e.type === 'BRIDGE_FAILED') {
-      alert(e, 'bridge', `Bridge failed — ${p.edgeId}`)
-    } else if (e.type === 'HOSPITAL_FULL') {
-      alert(e, 'hospital', `Hospital full — ${p.hospitalId}`)
-    } else if (e.type === 'FIRE_STARTED' && p.cause === 'SPREAD') {
-      alert(e, 'fire', `Fire spreading — ${p.buildingId}`)
-    } else if (e.type === 'DECEASED') {
-      alert(e, 'death', `Casualty reported${p.buildingId ? ` — ${p.buildingId}` : ''}`)
+// O(1) per-frame derive: snapshot lookup + sub-tick ambulance interpolation between ticks.
+function deriveFromCache(cache, cursor) {
+  const t = Math.min(Math.max(Math.floor(cursor), 0), cache.horizon)
+  const snap = cache.snaps[t]
+  const ambulances = []
+  for (const d of snap.dispatches) {
+    if (cursor <= d.eta) { // d.tick <= t <= cursor always holds for active dispatches
+      const span = Math.max(1e-6, d.eta - d.tick)
+      const f = Math.min(1, Math.max(0, (cursor - d.tick) / span))
+      ambulances.push({
+        lon: d.from[0] + (d.to[0] - d.from[0]) * f,
+        lat: d.from[1] + (d.to[1] - d.from[1]) * f,
+      })
     }
   }
-
-  const counts = [0, 0, 0, 0, 0]
-  for (const v of Object.values(worst)) counts[v] += 1
-  const total = Object.keys(worst).length
-  const rows = hospIds.map((h) => {
-    const occ = admitted[h.id] || 0
-    const ratio = h.beds ? occ / h.beds : 0
-    const status = ratio >= 1 ? 'Full' : ratio >= 0.7 ? 'High' : 'Normal'
-    return { id: h.id, occ, beds: h.beds, ratio, status }
-  })
-  return { counts, total, rows, alerts: alerts.slice(-40).reverse() }
+  return {
+    snap,
+    ambulances,
+    admitted: snap.admitted,
+    admittedTotal: snap.admittedTotal,
+    casualties: snap.casualties,
+    blockedCount: snap.blocked.size,
+    burningCount: snap.burning.size,
+  }
 }
 
 // Cumulative time-series across every tick (computed once per run, not per cursor). Admitted /
@@ -190,11 +252,11 @@ function App() {
   const capacityRef = useRef({})
   const hospMarkersRef = useRef(new Map())
   const hospIdsRef = useRef([]) // [{id, beds}] for the hospital status table
-  const fireMarkersRef = useRef(new Map()) // buildingId -> {marker, el}; created lazily, toggled
   const epiMarkerRef = useRef(null)
   const shockMarkerRef = useRef(null)
   const shockRingRef = useRef(null)
   const simEpicenterRef = useRef(MONASTIR)
+  const lastPaintRef = useRef(null) // snapshot last applied to the map (for feature-state diffs)
 
   const [ready, setReady] = useState(false)
   const [showHeatmap, setShowHeatmap] = useState(true)
@@ -214,17 +276,42 @@ function App() {
   const [error, setError] = useState(null)
   const [runId, setRunId] = useState(null)
 
-  const derived = useMemo(
-    () => derive(events, cursor, hospCoordRef.current, bldgCoordRef.current),
-    [events, cursor],
-  )
+  const cursorRef = useRef(0)
+  cursorRef.current = cursor
 
-  // Dashboard panels update at integer-tick granularity; the time-series is per-run.
-  const floorCursor = Math.floor(cursor)
-  const dashboard = useMemo(
-    () => computeDashboard(events, floorCursor, hospIdsRef.current),
-    [events, floorCursor],
+  // Per-tick snapshot cache: rebuilt only when a new simulation loads.
+  const cache = useMemo(
+    () => buildReplayCache(events, hospCoordRef.current, bldgCoordRef.current),
+    [events],
   )
+  const derived = useMemo(() => deriveFromCache(cache, cursor), [cache, cursor])
+
+  // Dashboard panels follow the cursor at integer-tick granularity, throttled during playback
+  // (interval below); pause/scrub snaps them to the cursor immediately.
+  const floorCursor = Math.floor(cursor)
+  const [dashTick, setDashTick] = useState(0)
+  useEffect(() => {
+    if (!playing) setDashTick(floorCursor)
+  }, [playing, floorCursor])
+  useEffect(() => {
+    if (!playing) return
+    const id = setInterval(() => setDashTick(Math.floor(cursorRef.current)), DASH_INTERVAL_MS)
+    return () => clearInterval(id)
+  }, [playing])
+
+  const dashboard = useMemo(() => {
+    const snap = cache.snaps[Math.min(Math.max(dashTick, 0), cache.horizon)]
+    const rows = hospIdsRef.current.map((h) => {
+      const occ = snap.admitted.get(h.id) || 0
+      const ratio = h.beds ? occ / h.beds : 0
+      const status = ratio >= 1 ? 'Full' : ratio >= 0.7 ? 'High' : 'Normal'
+      return { id: h.id, occ, beds: h.beds, ratio, status }
+    })
+    const start = Math.max(0, snap.alertsLen - 40)
+    const alerts = cache.alerts.slice(start, snap.alertsLen).reverse()
+    return { counts: snap.counts, total: snap.dmgTotal, rows, alerts }
+  }, [cache, dashTick])
+
   const series = useMemo(() => computeSeries(events, horizon), [events, horizon])
 
   // ---- Map init (once) ----
@@ -252,28 +339,17 @@ function App() {
         return
       }
 
-      // Enrich base data with the replay props so paint expressions always resolve.
+      // Enrich buildings with the base extrusion height; all replay-driven props (damage color,
+      // fire tint, blocked, full) live in feature-state so per-cursor updates never rebuild data.
       const buildings = {
         ...city.buildings,
         features: city.buildings.features.map((f) => ({
           ...f,
-          properties: { ...f.properties, color: NEUTRAL_BUILDING, height3d: baseHeightOf(f.properties) },
+          properties: { ...f.properties, height3d: baseHeightOf(f.properties) },
         })),
       }
-      const roads = {
-        ...city.roads,
-        features: city.roads.features.map((f) => ({
-          ...f,
-          properties: { ...f.properties, blocked: false },
-        })),
-      }
-      const hospitals = {
-        ...city.hospitals,
-        features: city.hospitals.features.map((f) => ({
-          ...f,
-          properties: { ...f.properties, full: false },
-        })),
-      }
+      const roads = city.roads
+      const hospitals = city.hospitals
       cityRef.current = { buildings, roads, hospitals }
 
       for (const f of buildings.features) bldgCoordRef.current[f.properties.id] = representativePoint(f.geometry)
@@ -283,11 +359,24 @@ function App() {
       }
       hospIdsRef.current = hospitals.features.map((f) => ({ id: f.properties.id, beds: f.properties.beds }))
 
-      map.addSource('roads', { type: 'geojson', data: roads })
-      map.addSource('buildings', { type: 'geojson', data: buildings })
-      map.addSource('hospitals', { type: 'geojson', data: hospitals })
+      map.addSource('roads', { type: 'geojson', data: roads, promoteId: 'id' })
+      map.addSource('buildings', { type: 'geojson', data: buildings, promoteId: 'id' })
+      map.addSource('hospitals', { type: 'geojson', data: hospitals, promoteId: 'id' })
       map.addSource('ambulances', { type: 'geojson', data: emptyFC() })
       map.addSource('shaking', { type: 'geojson', data: emptyFC() })
+      // One anchor point per building for the data-driven fire layers (set once per city).
+      map.addSource('fire-points', {
+        type: 'geojson',
+        promoteId: 'id',
+        data: {
+          type: 'FeatureCollection',
+          features: buildings.features.map((f) => ({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: bldgCoordRef.current[f.properties.id] },
+            properties: { id: f.properties.id },
+          })),
+        },
+      })
 
       // MMI ground-shaking heatmap — added first so it sits UNDER roads/buildings/markers but
       // over the basemap. Weighted by per-building SHAKING intensity (populated on simulate).
@@ -328,25 +417,31 @@ function App() {
         id: 'roads-blocked',
         type: 'line',
         source: 'roads',
-        filter: ['==', ['get', 'blocked'], true],
         layout: { 'line-cap': 'butt', 'line-join': 'round' },
         paint: {
           'line-color': '#ff3b3b',
           'line-width': 4,
           'line-dasharray': [1.5, 1.1],
           'line-blur': 0.6,
-          'line-opacity': 0.95,
+          'line-opacity': ['case', ['boolean', ['feature-state', 'blocked'], false], 0.95, 0],
         },
       })
-      // 3D extruded, damage-colored buildings (color + height3d are set per cursor in the
-      // replay effect below — data-driven so buildings recolor / collapse as the scrub moves).
+      // 3D extruded, damage-colored buildings — color/height resolved from feature-state in the
+      // paint expressions, so buildings recolor / collapse as the scrub moves without setData.
       map.addLayer({
         id: 'buildings',
         type: 'fill-extrusion',
         source: 'buildings',
         paint: {
-          'fill-extrusion-color': ['get', 'color'],
-          'fill-extrusion-height': ['get', 'height3d'],
+          'fill-extrusion-color': ['case',
+            BURNING_STATE, FIRE_COLOR, // active fire tints red-hot, reverts on burnout
+            ['match', DMG_STATE,
+              0, DMG3D_COLORS[0], 1, DMG3D_COLORS[1], 2, DMG3D_COLORS[2],
+              3, DMG3D_COLORS[3], 4, DMG3D_COLORS[4],
+              NEUTRAL_BUILDING]],
+          'fill-extrusion-height': ['case',
+            ['==', DMG_STATE, 4], ['*', ['get', 'height3d'], 0.3], // collapsed reads as rubble
+            ['get', 'height3d']],
           'fill-extrusion-base': 0,
           'fill-extrusion-opacity': 0.92,
           'fill-extrusion-vertical-gradient': true,
@@ -357,8 +452,8 @@ function App() {
         type: 'circle',
         source: 'hospitals',
         paint: {
-          'circle-radius': ['case', ['get', 'full'], 13, 9],
-          'circle-color': ['case', ['get', 'full'], '#f59e0b', '#ff5a5a'],
+          'circle-radius': ['case', ['boolean', ['feature-state', 'full'], false], 13, 9],
+          'circle-color': ['case', ['boolean', ['feature-state', 'full'], false], '#f59e0b', '#ff5a5a'],
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 2,
           'circle-blur': 0.2,
@@ -377,8 +472,35 @@ function App() {
           'circle-blur': 0.15,
         },
       })
+      // Fire glow above burning buildings: a single data-driven glow+core circle pair toggled
+      // per building via the "burning" feature-state (no per-fire DOM nodes, so thousands of
+      // simultaneous fires stay two draw calls). A global rAF flickers the radii (effect below).
+      map.addLayer({
+        id: 'fires-glow',
+        type: 'circle',
+        source: 'fire-points',
+        paint: {
+          'circle-color': '#ff7a1a',
+          'circle-radius': FIRE_GLOW_R,
+          'circle-blur': 1,
+          'circle-opacity': ['case', BURNING_STATE, 0.85, 0],
+          'circle-pitch-alignment': 'viewport',
+        },
+      })
+      map.addLayer({
+        id: 'fires-core',
+        type: 'circle',
+        source: 'fire-points',
+        paint: {
+          'circle-color': '#ffd24d',
+          'circle-radius': FIRE_CORE_R,
+          'circle-blur': 0.5,
+          'circle-opacity': ['case', BURNING_STATE, 0.95, 0],
+          'circle-pitch-alignment': 'viewport',
+        },
+      })
 
-      // Dramatic tilted framing so the whole Monastir cluster fills the frame in 3D (pre-sim).
+      // Dramatic tilted framing so the whole city cluster fills the frame in 3D (pre-sim).
       const bounds = computeCityBounds(cityRef.current)
       if (!bounds.isEmpty()) {
         map.fitBounds(bounds, { padding: 30, ...TILT, maxZoom: 16.8, duration: 0 })
@@ -436,6 +558,7 @@ function App() {
         map.on('mouseleave', layer, () => (map.getCanvas().style.cursor = ''))
       }
 
+      lastPaintRef.current = null // fresh map has no feature-state; force a full re-apply
       setReady(true)
     })
 
@@ -502,40 +625,60 @@ function App() {
     map.fitBounds(b, { padding: 90, ...TILT, maxZoom: 17, duration: 1100 })
   }
 
-  // ---- Apply derived state to the map on every cursor/events change ----
+  // ---- Apply the current snapshot to the map: feature-state diffs vs the last applied
+  //      snapshot. Shared structures make unchanged ticks reference-equal, so most frames only
+  //      move the ambulances; a new run diffs cleanly against the old run's final state. ----
   useEffect(() => {
     const map = mapRef.current
-    const city = cityRef.current
-    if (!ready || !map || !city) return
+    if (!ready || !map || !cityRef.current) return
+    const snap = derived.snap
+    const prev = lastPaintRef.current || EMPTY_SNAP
+    if (snap !== prev) {
+      if (snap.worstDmg !== prev.worstDmg) {
+        for (const [id, v] of snap.worstDmg) {
+          if (prev.worstDmg.get(id) !== v) map.setFeatureState({ source: 'buildings', id }, { dmg: v })
+        }
+        for (const id of prev.worstDmg.keys()) {
+          if (!snap.worstDmg.has(id)) map.setFeatureState({ source: 'buildings', id }, { dmg: -1 })
+        }
+      }
+      if (snap.burning !== prev.burning) {
+        for (const id of snap.burning) {
+          if (!prev.burning.has(id)) {
+            map.setFeatureState({ source: 'buildings', id }, { burning: true })
+            map.setFeatureState({ source: 'fire-points', id }, { burning: true })
+          }
+        }
+        for (const id of prev.burning) {
+          if (!snap.burning.has(id)) {
+            map.setFeatureState({ source: 'buildings', id }, { burning: false })
+            map.setFeatureState({ source: 'fire-points', id }, { burning: false })
+          }
+        }
+      }
+      if (snap.blocked !== prev.blocked) {
+        for (const id of snap.blocked) {
+          if (!prev.blocked.has(id)) map.setFeatureState({ source: 'roads', id }, { blocked: true })
+        }
+        for (const id of prev.blocked) {
+          if (!snap.blocked.has(id)) map.setFeatureState({ source: 'roads', id }, { blocked: false })
+        }
+      }
+      if (snap.flash !== prev.flash || snap.admitted !== prev.admitted) {
+        for (const [id, { el }] of hospMarkersRef.current) {
+          el.textContent = `${snap.admitted.get(id) || 0}/${capacityRef.current[id] ?? 0}`
+          el.classList.toggle('full', snap.flash.has(id))
+        }
+        for (const id of snap.flash) {
+          if (!prev.flash.has(id)) map.setFeatureState({ source: 'hospitals', id }, { full: true })
+        }
+        for (const id of prev.flash) {
+          if (!snap.flash.has(id)) map.setFeatureState({ source: 'hospitals', id }, { full: false })
+        }
+      }
+      lastPaintRef.current = snap
+    }
 
-    map.getSource('buildings').setData({
-      ...city.buildings,
-      features: city.buildings.features.map((f) => {
-        const id = f.properties.id
-        const raw = derived.worstDmg[id] // undefined => pre-quake (no DAMAGE yet)
-        // Active fire tints the building red-hot, overriding the damage color; reverts on burnout.
-        const color = derived.burning.has(id)
-          ? FIRE_COLOR
-          : raw === undefined ? NEUTRAL_BUILDING : DMG3D_COLORS[raw]
-        const base = baseHeightOf(f.properties)
-        const height3d = raw === 4 ? base * 0.3 : base // collapsed reads as rubble
-        return { ...f, properties: { ...f.properties, color, height3d } }
-      }),
-    })
-    map.getSource('roads').setData({
-      ...city.roads,
-      features: city.roads.features.map((f) => ({
-        ...f,
-        properties: { ...f.properties, blocked: derived.blocked.has(f.properties.id) },
-      })),
-    })
-    map.getSource('hospitals').setData({
-      ...city.hospitals,
-      features: city.hospitals.features.map((f) => ({
-        ...f,
-        properties: { ...f.properties, full: derived.flash.has(f.properties.id) },
-      })),
-    })
     map.getSource('ambulances').setData({
       type: 'FeatureCollection',
       features: derived.ambulances.map((a) => ({
@@ -544,31 +687,25 @@ function App() {
         properties: {},
       })),
     })
-
-    for (const [id, { el }] of hospMarkersRef.current) {
-      el.textContent = `${derived.admitted[id] || 0}/${capacityRef.current[id] ?? 0}`
-      el.classList.toggle('full', derived.flash.has(id))
-    }
-
-    // Animated fire markers above burning buildings: hide all, then show the currently-burning
-    // set (markers created lazily and kept, so scrubbing back/forward just toggles visibility).
-    for (const { el } of fireMarkersRef.current.values()) el.style.display = 'none'
-    for (const id of derived.burning) {
-      let m = fireMarkersRef.current.get(id)
-      if (!m) {
-        const c = bldgCoordRef.current[id]
-        if (!c) continue
-        const el = document.createElement('div')
-        el.className = 'fire'
-        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -4] })
-          .setLngLat(c)
-          .addTo(map)
-        m = { marker, el }
-        fireMarkersRef.current.set(id, m)
-      }
-      m.el.style.display = 'block'
-    }
   }, [derived, ready])
+
+  // ---- Fire flicker: one rAF animating the two fire layers' radii (constant paint values are
+  //      uniforms — cost is independent of how many buildings burn). Runs only while any burn. ----
+  const hasFires = derived.burningCount > 0
+  useEffect(() => {
+    const map = mapRef.current
+    if (!ready || !map || !hasFires || !map.getLayer('fires-glow')) return
+    let raf
+    const step = (ts) => {
+      // ~0.5s organic flicker, matching the old CSS keyframes (scale 0.85–1.15).
+      const f = 1 + 0.15 * Math.sin((ts / 500) * Math.PI * 2) + 0.06 * Math.sin((ts / 173) * Math.PI * 2)
+      map.setPaintProperty('fires-glow', 'circle-radius', FIRE_GLOW_R * f)
+      map.setPaintProperty('fires-core', 'circle-radius', FIRE_CORE_R * f)
+      raf = requestAnimationFrame(step)
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [hasFires, ready])
 
   // ---- Playback loop ----
   useEffect(() => {
@@ -652,6 +789,7 @@ function App() {
     setPlaying((p) => !p)
   }
 
+  const toggleHeatmap = useCallback(() => setShowHeatmap((v) => !v), [])
   const hasRun = events.length > 0
 
   return (
@@ -705,7 +843,7 @@ function App() {
           </div>
 
           <div className="counters">
-            <Counter label="Tick" value={`${Math.floor(cursor)}/${horizon}`} />
+            <Counter label="Tick" value={`${floorCursor}/${horizon}`} />
             <Counter label="Casualties" value={derived.casualties} tone="bad" />
             <Counter label="Fires" value={derived.burningCount} tone="fire" />
             <Counter label="Blocked roads" value={derived.blockedCount} tone="warn" />
@@ -724,7 +862,7 @@ function App() {
 
           <div className="card">
             <div className="card-title">Casualties & capacity over time</div>
-            <CapacityGraph data={series} cursorTick={floorCursor} horizon={horizon} />
+            <CapacityGraph data={series} cursorTick={dashTick} horizon={horizon} />
           </div>
 
           <div className="card">
@@ -744,7 +882,7 @@ function App() {
         <input className="scrub" type="range" min="0" max={horizon || 1} step="0.01"
           value={cursor} disabled={!hasRun}
           onChange={(e) => { setPlaying(false); setCursor(Number(e.target.value)) }} />
-        <div className="tickread">t {Math.floor(cursor)} / {horizon}</div>
+        <div className="tickread">t {floorCursor} / {horizon}</div>
         <div className="speeds">
           {SPEEDS.map((s) => (
             <button key={s.v} className={speed === s.v ? 'sp active' : 'sp'}
@@ -753,22 +891,22 @@ function App() {
         </div>
       </div>
 
-      <Legend showHeatmap={showHeatmap} onToggleHeatmap={() => setShowHeatmap((v) => !v)} />
+      <Legend showHeatmap={showHeatmap} onToggleHeatmap={toggleHeatmap} />
     </>
   )
 }
 
-function Counter({ label, value, tone }) {
+const Counter = memo(function Counter({ label, value, tone }) {
   return (
     <div className={`counter-box ${tone || ''}`}>
       <div className="cv">{value}</div>
       <div className="cl">{label}</div>
     </div>
   )
-}
+})
 
 // SVG donut of building counts by worst damage state at the cursor (uses the damage palette).
-function DamageDonut({ counts, total }) {
+const DamageDonut = memo(function DamageDonut({ counts, total }) {
   const R = 46
   const SW = 16
   const C = 2 * Math.PI * R
@@ -804,9 +942,9 @@ function DamageDonut({ counts, total }) {
       </div>
     </div>
   )
-}
+})
 
-function HospitalTable({ rows }) {
+const HospitalTable = memo(function HospitalTable({ rows }) {
   if (rows.length === 0) return <div className="feed-empty">No hospitals.</div>
   return (
     <table className="hosp-table">
@@ -824,9 +962,9 @@ function HospitalTable({ rows }) {
       </tbody>
     </table>
   )
-}
+})
 
-// Recharts line graph; memoized so it only re-renders when the series or the integer cursor
+// Recharts line graph; memoized so it only re-renders when the series or the throttled cursor
 // tick changes (not on every playback frame).
 const CapacityGraph = memo(function CapacityGraph({ data, cursorTick, horizon }) {
   if (data.length === 0) return <div className="feed-empty">Run a simulation to plot metrics.</div>
@@ -850,7 +988,7 @@ const CapacityGraph = memo(function CapacityGraph({ data, cursorTick, horizon })
   )
 })
 
-function AlertsFeed({ alerts }) {
+const AlertsFeed = memo(function AlertsFeed({ alerts }) {
   if (alerts.length === 0) return <div className="feed-empty">No alerts yet — run a simulation.</div>
   return (
     <div className="alerts">
@@ -862,7 +1000,7 @@ function AlertsFeed({ alerts }) {
       ))}
     </div>
   )
-}
+})
 
 function emptyFC() {
   return { type: 'FeatureCollection', features: [] }
@@ -907,7 +1045,7 @@ function representativePoint(geom) {
   return geom.coordinates
 }
 
-function Legend({ showHeatmap, onToggleHeatmap }) {
+const Legend = memo(function Legend({ showHeatmap, onToggleHeatmap }) {
   const swatch = (color, border) => ({
     display: 'inline-block',
     width: 14,
@@ -937,6 +1075,6 @@ function Legend({ showHeatmap, onToggleHeatmap }) {
       </label>
     </div>
   )
-}
+})
 
 export default App

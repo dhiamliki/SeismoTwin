@@ -49,7 +49,7 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
   fragility curves (FEMA HAZUS-style) for damage. No finite-element wave solving.
 - **Spatial data in PostGIS.** Roads = graph (nodes + weighted edges); routing =
   A*/Dijkstra over the graph.
-- **Stack:** Spring Boot (Java 21) · React + Vite · MapLibre GL · PostgreSQL+PostGIS ·
+- **Stack:** Spring Boot (Java 25) · React + Vite · MapLibre GL · PostgreSQL+PostGIS ·
   Docker Compose. REST under `/api`; DTOs separate from entities; Flyway migrations.
 
 ### Deferred on purpose (do NOT add early — same "don't scale prematurely" rule)
@@ -221,6 +221,9 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 - [ ] Auth + Users + Organizations + RBAC  *(now — once there are real users)*
 - [ ] Scale: many worlds/buildings; async runs; introduce broker/Redis IF a bottleneck proves it
+  - [x] Frontend performance pass (Task 15a): per-tick snapshot cache (O(1) scrub) +
+        feature-state map painting + data-driven fire layer + throttled dashboard, so the
+        replay scales to ~10× buildings/events with identical look/semantics (see log)
 - [ ] Per-citizen agent simulation (evacuation pathfinding)
 
 ## Phase 4 — AI layer (last — needs a good simulator to be useful)
@@ -239,6 +242,23 @@ Think **simulation platform, not CRUD app**: World → Simulation → Events →
 
 ## Working log (append newest at top)
 
+- _2026-07-13_ — Task 15a: frontend performance pass (frontend only, App.jsx + App.css; same
+  look, same replay semantics — optimization only). Replaced the per-frame O(events)
+  derive()/computeDashboard() rescans with a per-run replay cache: one forward pass builds
+  per-tick snapshots (worst-damage Map, burning/blocked Sets, admitted, active dispatches,
+  casualties, donut counts, cumulative-alerts index) with copy-on-write structural sharing, so
+  scrubbing to any tick — forward or backward — is an O(1) lookup; ambulances still interpolate
+  sub-tick between snapshot ticks. Map now paints replay state via promoteId + setFeatureState
+  diffs (damage color / rubble height / fire tint on buildings, blocked roads, hospital-full)
+  instead of rebuilding GeoJSON per frame; the N per-fire DOM markers became two data-driven
+  circle layers (glow+core) toggled by a "burning" feature-state with one rAF flickering the
+  radii (cost independent of fire count). Dashboard panels read snapshots and update on a 250 ms
+  cadence during playback (immediate on pause/scrub, graph cursor line follows the same tick);
+  donut/table/alerts/graph/legend memoized. Verified: lint + build clean, dev serves 200;
+  old-vs-new equivalence checked on a synthetic all-event-type log at 242 forward/backward/
+  fractional cursors — identical (worstDmg/blocked/admitted/flash/burning/casualties/ambulance
+  positions/donut/hospital rows/alerts); per-frame derive on a ~13k-event log: 0.33 ms →
+  0.003 ms (cache builds once in ~5 ms).
 - _2026-07-11_ — Task 14: dashboard panels (frontend only, App.jsx + App.css; additive —
   simulation logic / derive() contract untouched). Added recharts dep. New collapsible right
   rail (map stays hero; nav control moved to bottom-right, existing small counters relocated

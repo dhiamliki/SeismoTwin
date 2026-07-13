@@ -451,25 +451,6 @@
   color: #1a202c;
 }
 
-/* Animated fire glow above a burning building (GPU-composited transform/opacity flicker) */
-.fire {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(circle at 50% 60%, #fff3b0 0%, #ffcf4d 25%, #ff7a1a 55%, rgba(255, 90, 20, 0) 75%);
-  box-shadow: 0 0 14px 5px rgba(255, 120, 30, 0.65);
-  transform-origin: 50% 90%;
-  animation: fire-flicker 0.5s infinite alternate ease-in-out;
-  will-change: transform, opacity;
-}
-@keyframes fire-flicker {
-  0% { transform: scale(0.85) translateY(1px); opacity: 0.8; }
-  40% { transform: scale(1.05) translateY(-1px); opacity: 1; }
-  70% { transform: scale(0.92) translateY(0); opacity: 0.9; }
-  100% { transform: scale(1.15) translateY(-2px); opacity: 1; }
-}
-
 /* Dark ops popups (override MapLibre's default white) */
 .maplibregl-popup-content {
   background: #11141c;
